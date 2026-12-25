@@ -1252,3 +1252,36 @@ mark {
   line-height: 1.56;
   color: var(--ink);
 }
+
+/* Proactive Top Update Banner & Silent Content Toast */
+.proactive-update-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: linear-gradient(90deg, #133A2B 0%, #1C4E3C 65%, #163E2F 100%);
+  color: #F4E8CD;
+  border-bottom: 1.5px solid #D4A44E;
+  flex-shrink: 0;
+  z-index: 40;
+}
+
+.proactive-update-bar.required {
+  background: linear-gradient(90deg, #5C3410 0%, #8A4F17 65%, #5C3410 100%);
+  border-bottom-color: #F4DA93;
+}
+
+.auto-content-toast {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 14px;
+  background: var(--accent-light);
+  color: var(--accent);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}

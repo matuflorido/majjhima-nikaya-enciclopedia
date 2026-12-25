@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import {
   X, RefreshCw, Download, CheckCircle2, Sparkles, Database,
-  ExternalLink, RotateCcw, CloudDownload, Play, Settings2, AlertCircle
+  ExternalLink, RotateCcw, CloudDownload, Play, Settings2, AlertCircle, Bell
 } from 'lucide-react';
 
 function formatBytes(bytes) {
   if (!bytes) return '';
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export default function UpdateModal({
@@ -17,13 +17,17 @@ export default function UpdateModal({
   checkResult,
   checking,
   applyingContent,
+  downloadProgress,
   statusMsg,
   datasetCounts,
   onCheckNow,
   onApplyContent,
+  onDownloadApp,
+  onQuitAndInstall,
   onClearContentCache,
   onSaveManifestUrl,
-  onReplaySplash
+  onReplaySplash,
+  onSimulateBanner
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customUrl, setCustomUrl] = useState(updaterInfo?.customManifestUrl || '');
@@ -32,6 +36,8 @@ export default function UpdateModal({
 
   const appUpdate = checkResult?.appUpdate;
   const contentUpdate = checkResult?.contentUpdate;
+  const isDownloadingApp = downloadProgress?.phase === 'downloading' || downloadProgress?.phase === 'checking';
+  const isReadyToInstall = downloadProgress?.phase === 'ready-auto' || downloadProgress?.phase === 'downloaded-file';
 
   const openUrl = (url) => {
     if (!url) return;
@@ -48,7 +54,7 @@ export default function UpdateModal({
         <div className="modal-header">
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--gold)' }}>
-              Centro de Actualizaciones · Beta
+              Centro de Actualizaciones · OTA Automático
             </div>
             <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 22, margin: '2px 0 0' }}>
               Programa y Base de Datos Externa
@@ -81,38 +87,83 @@ export default function UpdateModal({
                 <Sparkles size={16} color="var(--accent)" />
                 <strong>Aplicación de Escritorio</strong>
               </div>
-              <span className="badge-mn">Instalada: v{updaterInfo?.appVersion || '2.4.0-beta.1'}</span>
+              <span className="badge-mn">Instalada: v{updaterInfo?.appVersion || '2.5.0-beta.2'}</span>
             </div>
 
             {appUpdate?.hasUpdate ? (
-              <div className="update-highlight">
+              <div className="update-highlight" style={appUpdate.isRequired ? { borderColor: 'var(--gold)', background: 'var(--bg-amber)' } : undefined}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <div>
-                    <div style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 13.5 }}>
-                      Nueva versión disponible: {appUpdate.latestTag}
+                    <div style={{ fontWeight: 700, color: appUpdate.isRequired ? 'var(--gold)' : 'var(--accent)', fontSize: 14 }}>
+                      {appUpdate.isRequired ? 'Actualización recomendada: ' : 'Nueva versión disponible: '}
+                      {appUpdate.latestTag}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                      Publicada en GitHub Releases ({appUpdate.publishedAt || 'reciente'})
+                      Publicada el {appUpdate.publishedAt || 'reciente'} · Se descarga directo dentro de la app
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {appUpdate.installerUrl && (
-                      <button className="btn btn-primary" style={{ fontSize: 12 }} onClick={() => openUrl(appUpdate.installerUrl)}>
-                        <Download size={13} /> Descargar {appUpdate.installerLabel || 'instalador'}
+                    {isReadyToInstall ? (
+                      <button className="btn btn-primary" style={{ fontSize: 12 }} onClick={onQuitAndInstall}>
+                        <Download size={13} />
+                        {downloadProgress?.phase === 'ready-auto' ? 'Instalar y reiniciar ahora' : 'Abrir instalador descargado'}
+                      </button>
+                    ) : (
+                      <button
+                        className="btn btn-primary"
+                        style={{ fontSize: 12 }}
+                        disabled={isDownloadingApp}
+                        onClick={onDownloadApp}
+                      >
+                        <Download size={13} />
+                        {isDownloadingApp
+                          ? `Descargando ${downloadProgress?.percent || 0}%…`
+                          : 'Actualizar ahora'}
                       </button>
                     )}
                     <button className="btn" style={{ fontSize: 12 }} onClick={() => openUrl(appUpdate.releaseUrl)}>
-                      <ExternalLink size={13} /> Ver Release
+                      <ExternalLink size={13} /> Novedades
                     </button>
                   </div>
                 </div>
+
+                {/* Live Download Progress Bar */}
+                {(isDownloadingApp || isReadyToInstall) && (
+                  <div style={{ marginTop: 10 }}>
+                    <div style={{ height: 7, borderRadius: 99, background: 'rgba(0,0,0,0.1)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${downloadProgress?.percent || 0}%`,
+                          background: 'var(--accent)',
+                          transition: 'width 0.2s ease'
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
+                      <span>
+                        {downloadProgress?.message ||
+                          (downloadProgress?.total
+                            ? `${formatBytes(downloadProgress.transferred)} / ${formatBytes(downloadProgress.total)}`
+                            : 'Descargando instalador…')}
+                      </span>
+                      <strong>{downloadProgress?.percent || 0}%</strong>
+                    </div>
+                  </div>
+                )}
+
+                {appUpdate.notes && (
+                  <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--ink-muted)', maxHeight: 110, overflowY: 'auto', whiteSpace: 'pre-line', lineHeight: 1.48 }}>
+                    {appUpdate.notes.replace(/^#+\s*/gm, '')}
+                  </div>
+                )}
               </div>
             ) : (
               <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <CheckCircle2 size={14} color="var(--accent)" />
                 {checkResult?.checkedAt
-                  ? `Tu programa está actualizado (última publicada: ${appUpdate?.latestTag || `v${updaterInfo?.appVersion}`}).`
-                  : 'Conectado a GitHub Releases (matuflorido/majjhima-nikaya-enciclopedia).'}
+                  ? `Tu programa está actualizado (última publicada: ${appUpdate?.latestTag || `v${updaterInfo?.appVersion}`}). Avisa automáticamente al abrir cuando salga una nueva versión.`
+                  : 'Verificación automática activa al abrir el programa y cada 4 horas.'}
               </div>
             )}
           </div>
@@ -125,13 +176,13 @@ export default function UpdateModal({
                 <strong>Base de Datos Externa (Firebase Hosting · Offline)</strong>
               </div>
               <span className="badge-gold">
-                v{updaterInfo?.contentVersion || '2026.12.25.1'}
+                v{updaterInfo?.contentVersion || '2026.12.25.2'}
                 {updaterInfo?.contentSource === 'cached-update' ? ' · Remota' : ' · Integrada'}
               </span>
             </div>
 
             <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', margin: '0 0 10px', lineHeight: 1.5 }}>
-              Permite actualizar suttas, capítulos temáticos, notas de Bhikkhu Bodhi, glosario y lugares <strong>sin reinstalar el programa</strong>. Una vez descargada, queda guardada en tu computadora para funcionar 100% sin internet.
+              Los textos, notas, capítulos y fichas del Atlas se actualizan <strong>automáticamente en caliente sin reinstalar</strong> y quedan guardados en tu computadora para funcionar 100% sin internet.
             </p>
 
             <div className="update-stats-row">
@@ -181,7 +232,7 @@ export default function UpdateModal({
               </div>
             )}
 
-            {/* Advanced: custom manifest URL (GitHub CDN or Firebase Storage/Hosting) */}
+            {/* Advanced: custom manifest URL */}
             <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
               <button
                 className="btn btn-ghost"
@@ -191,13 +242,13 @@ export default function UpdateModal({
                   setShowAdvanced((v) => !v);
                 }}
               >
-                <Settings2 size={13} /> {showAdvanced ? 'Ocultar origen externo' : 'Configurar origen externo (GitHub / Firebase Storage)'}
+                <Settings2 size={13} /> {showAdvanced ? 'Ocultar origen externo' : 'Configurar origen externo (Firebase Hosting / CDN)'}
               </button>
 
               {showAdvanced && (
                 <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    URL del <code>content-manifest.json</code> (por defecto usa <strong>Firebase Hosting</strong> <code>majjhima-enciclopedia.web.app</code>; podés cambiarlo a otro CDN o dejarlo vacío para restaurar):
+                    URL del <code>content-manifest.json</code> (por defecto usa <strong>Firebase Hosting</strong> <code>majjhima-enciclopedia.web.app</code>):
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input
@@ -215,11 +266,7 @@ export default function UpdateModal({
                         fontSize: 11.5
                       }}
                     />
-                    <button
-                      className="btn"
-                      style={{ fontSize: 11.5 }}
-                      onClick={() => onSaveManifestUrl(customUrl.trim())}
-                    >
+                    <button className="btn" style={{ fontSize: 11.5 }} onClick={() => onSaveManifestUrl(customUrl.trim())}>
                       Guardar
                     </button>
                   </div>
@@ -230,23 +277,36 @@ export default function UpdateModal({
         </div>
 
         <div className="modal-footer">
-          <button
-            className="btn btn-ghost"
-            style={{ fontSize: 12 }}
-            onClick={() => {
-              onClose();
-              onReplaySplash?.();
-            }}
-          >
-            <Play size={13} /> Ver animación de inicio
-          </button>
-
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn btn-primary" style={{ fontSize: 12 }} disabled={checking} onClick={onCheckNow}>
-              <RefreshCw size={13} className={checking ? 'spin-icon' : ''} />
-              {checking ? 'Verificando…' : 'Buscar actualizaciones ahora'}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-ghost"
+              style={{ fontSize: 11.5 }}
+              onClick={() => {
+                onClose();
+                onReplaySplash?.();
+              }}
+            >
+              <Play size={12} /> Ver intro
             </button>
+            {onSimulateBanner && (
+              <button
+                className="btn btn-ghost"
+                style={{ fontSize: 11.5 }}
+                onClick={() => {
+                  onClose();
+                  onSimulateBanner();
+                }}
+                title="Ver cómo les aparece el aviso superior a los usuarios cuando publicás una nueva versión"
+              >
+                <Bell size={12} /> Probar aviso
+              </button>
+            )}
           </div>
+
+          <button className="btn btn-primary" style={{ fontSize: 12 }} disabled={checking} onClick={onCheckNow}>
+            <RefreshCw size={13} className={checking ? 'spin-icon' : ''} />
+            {checking ? 'Verificando…' : 'Buscar actualizaciones ahora'}
+          </button>
         </div>
       </div>
     </div>

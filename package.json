@@ -1,6 +1,6 @@
 {
   "name": "majjhima-nikaya-enciclopedia",
-  "version": "2.5.0-beta.1",
+  "version": "2.5.0-beta.2",
   "description": "Enciclopedia Theravāda Interactiva del Majjhima Nikāya (Edición Beta)",
   "author": "Matías Florido",
   "main": "electron/main.cjs",
@@ -14,6 +14,7 @@
     "dist:all": "vite build && electron-builder --mac dmg --arm64 && electron-builder --win nsis --x64"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "firebase": "^13.5.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.468.0",
@@ -35,6 +36,14 @@
       "buildResources": "build",
       "output": "release"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "matuflorido",
+        "repo": "majjhima-nikaya-enciclopedia",
+        "releaseType": "prerelease"
+      }
+    ],
     "files": [
       "dist/**/*",
       "electron/**/*",

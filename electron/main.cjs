@@ -6,6 +6,13 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+  autoUpdater.autoDownload = false;
+  autoUpdater.allowPrerelease = true;
+} catch (_) {}
+
 const GITHUB_OWNER = 'matuflorido';
 const GITHUB_REPO = 'majjhima-nikaya-enciclopedia';
 const BUNDLED_CONTENT_VERSION = '2026.12.25.2';
@@ -13,6 +20,42 @@ const DEFAULT_CONTENT_MANIFEST_URL =
   'https://majjhima-enciclopedia.web.app/content-bundle/content-manifest.json';
 
 let mainWindow;
+let downloadedInstallerPath = null;
+let autoUpdaterReadyToInstall = false;
+
+function sendUpdateProgress(payload) {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('updater:progress', payload);
+    }
+  } catch (_) {}
+}
+
+if (autoUpdater) {
+  autoUpdater.on('download-progress', (p) => {
+    sendUpdateProgress({
+      phase: 'downloading',
+      percent: Math.round(p.percent || 0),
+      transferred: p.transferred || 0,
+      total: p.total || 0
+    });
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    autoUpdaterReadyToInstall = true;
+    sendUpdateProgress({
+      phase: 'ready-auto',
+      percent: 100,
+      version: info?.version || '',
+      message: 'Actualización descargada y lista para instalar al reiniciar.'
+    });
+  });
+  autoUpdater.on('error', (err) => {
+    sendUpdateProgress({
+      phase: 'error',
+      message: err?.message || 'Error en actualizador automático'
+    });
+  });
+}
 
 function getCacheDir(sub = 'theravada-cache') {
   const dir = path.join(app.getPath('userData'), sub);
@@ -589,12 +632,110 @@ ipcMain.handle('updater:checkAll', async () => {
   })();
 
   const [appUpdate, contentUpdate] = await Promise.all([checkAppPromise, checkContentPromise]);
+  const minRequired = contentUpdate?.manifest?.minAppVersion || '';
+  if (appUpdate && minRequired && compareVersions(minRequired, currentApp) > 0) {
+    appUpdate.isRequired = true;
+    appUpdate.minAppVersion = minRequired;
+  }
   return {
     ok: true,
     checkedAt: new Date().toISOString(),
     appUpdate,
     contentUpdate
   };
+});
+
+// In-app installer downloader (Windows: electron-updater auto-install with direct .exe fallback; macOS: streaming .dmg + auto-open)
+ipcMain.handle('updater:downloadAndInstallApp', async (_, { installerUrl, tagName } = {}) => {
+  downloadedInstallerPath = null;
+  autoUpdaterReadyToInstall = false;
+
+  // 1) Try native silent auto-updater on packaged Windows builds
+  if (process.platform === 'win32' && autoUpdater && app.isPackaged) {
+    try {
+      sendUpdateProgress({ phase: 'checking', percent: 0, message: 'Conectando con el servidor de actualizaciones…' });
+      const checkRes = await autoUpdater.checkForUpdates();
+      if (checkRes && checkRes.updateInfo) {
+        await autoUpdater.downloadUpdate();
+        return { ok: true, mode: 'electron-updater' };
+      }
+    } catch (_) {
+      // Fall through cleanly to direct .exe download & launch
+    }
+  }
+
+  // 2) Streaming in-app download to ~/Downloads with real progress + auto-open (.dmg on macOS / .exe on Windows)
+  if (!installerUrl || !installerUrl.startsWith('https://')) {
+    return { ok: false, error: 'URL de instalador no disponible.' };
+  }
+
+  try {
+    sendUpdateProgress({ phase: 'downloading', percent: 0, message: 'Iniciando descarga del instalador…' });
+    const res = await fetch(installerUrl, {
+      redirect: 'follow',
+      headers: { 'User-Agent': `MajjhimaEnciclopedia/${app.getVersion()}` }
+    });
+    if (!res.ok || !res.body) {
+      return { ok: false, error: `Error al descargar instalador (HTTP ${res.status})` };
+    }
+
+    const total = parseInt(res.headers.get('content-length') || '0', 10) || 0;
+    const rawName = decodeURIComponent(new URL(installerUrl).pathname.split('/').pop() || '');
+    const ext = process.platform === 'darwin' ? 'dmg' : 'exe';
+    const fileName = rawName || `Majjhima-Nikaya-Enciclopedia-${tagName || 'nueva'}.${ext}`;
+    const destPath = path.join(app.getPath('downloads'), fileName);
+
+    const fileStream = fs.createWriteStream(destPath);
+    const reader = res.body.getReader();
+    let transferred = 0;
+    let lastEmit = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      fileStream.write(Buffer.from(value));
+      transferred += value.byteLength;
+      const now = Date.now();
+      if (now - lastEmit > 160 || (total > 0 && transferred >= total)) {
+        lastEmit = now;
+        const percent = total > 0 ? Math.min(99, Math.round((transferred / total) * 100)) : 0;
+        sendUpdateProgress({ phase: 'downloading', percent, transferred, total });
+      }
+    }
+
+    await new Promise((resolve, reject) => {
+      fileStream.end((err) => (err ? reject(err) : resolve()));
+    });
+
+    downloadedInstallerPath = destPath;
+    sendUpdateProgress({
+      phase: 'downloaded-file',
+      percent: 100,
+      filePath: destPath,
+      fileName,
+      message: process.platform === 'darwin'
+        ? 'Instalador descargado y abierto. Arrastrá la app a Aplicaciones para reemplazar.'
+        : 'Instalador descargado y listo. Seguí el asistente para actualizar.'
+    });
+
+    await shell.openPath(destPath);
+    return { ok: true, mode: 'direct-open', filePath: destPath, fileName };
+  } catch (err) {
+    sendUpdateProgress({ phase: 'error', message: err.message });
+    return { ok: false, error: `No se pudo descargar el instalador: ${err.message}` };
+  }
+});
+
+ipcMain.handle('updater:quitAndInstall', async () => {
+  if (autoUpdaterReadyToInstall && autoUpdater) {
+    autoUpdater.quitAndInstall(false, true);
+    return { ok: true };
+  }
+  if (downloadedInstallerPath && fs.existsSync(downloadedInstallerPath)) {
+    await shell.openPath(downloadedInstallerPath);
+    return { ok: true };
+  }
+  return { ok: false, error: 'No hay instalador descargado todavía.' };
 });
 
 ipcMain.handle('updater:applyContentUpdate', async (_, { manifestUrl, manifest } = {}) => {

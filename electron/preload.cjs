@@ -13,5 +13,12 @@ contextBridge.exposeInMainWorld('theravadaAPI', {
   checkUpdates: () => ipcRenderer.invoke('updater:checkAll'),
   applyContentUpdate: (payload) => ipcRenderer.invoke('updater:applyContentUpdate', payload),
   setManifestUrl: (url) => ipcRenderer.invoke('updater:setManifestUrl', url),
-  clearContentCache: () => ipcRenderer.invoke('updater:clearContentCache')
+  clearContentCache: () => ipcRenderer.invoke('updater:clearContentCache'),
+  downloadAndInstallApp: (payload) => ipcRenderer.invoke('updater:downloadAndInstallApp', payload),
+  quitAndInstall: () => ipcRenderer.invoke('updater:quitAndInstall'),
+  onUpdateProgress: (cb) => {
+    const handler = (_, data) => cb(data);
+    ipcRenderer.on('updater:progress', handler);
+    return () => ipcRenderer.removeListener('updater:progress', handler);
+  }
 });

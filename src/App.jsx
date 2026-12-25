@@ -114,7 +114,7 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem('mn_local_notes') || '[]'); } catch { return []; }
   });
   const [updaterInfo, setUpdaterInfo] = useState({
-    appVersion: '2.5.0-beta.1',
+    appVersion: '2.5.0-beta.2',
     contentVersion: '2026.12.25.2',
     contentSource: 'bundled',
     customManifestUrl: ''
@@ -122,6 +122,10 @@ export default function App() {
   const [updateCheck, setUpdateCheck] = useState(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [applyingContent, setApplyingContent] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [previewBanner, setPreviewBanner] = useState(false);
+  const [autoContentToast, setAutoContentToast] = useState('');
   const [updateStatusMsg, setUpdateStatusMsg] = useState(null);
 
   // Hot-updatable datasets (start immediately with bundled offline JSONs)
@@ -248,49 +252,122 @@ export default function App() {
     }
   };
 
-  // Load any hot-updated local content cache & run silent non-blocking update check on startup
+  // Subscribe to live in-app installer download progress from Electron main process
+  useEffect(() => {
+    const api = window.theravadaAPI;
+    if (!api?.onUpdateProgress) return;
+    return api.onUpdateProgress((p) => {
+      setDownloadProgress(p);
+      if (p?.phase === 'error') {
+        setUpdateStatusMsg({ type: 'error', text: p.message || 'Error al descargar la actualización.' });
+      } else if (p?.phase === 'downloaded-file' || p?.phase === 'ready-auto') {
+        setUpdateStatusMsg({ type: 'ok', text: p.message || 'Actualización lista para instalar.' });
+      }
+    });
+  }, []);
+
+  // Load any hot-updated local content cache & run automatic update checks (on launch + every 4 hours)
   useEffect(() => {
     let cancelled = false;
-    async function initUpdater() {
+
+    async function runCheck(isStartup = false) {
       const api = window.theravadaAPI;
       if (!api?.getUpdaterInfo) {
-        setSplashStatus('Modo local listo');
+        if (isStartup) setSplashStatus('Modo local listo');
         return;
       }
       try {
-        const [info, cached] = await Promise.all([
-          api.getUpdaterInfo(),
-          api.getCachedContent()
-        ]);
-        if (cancelled) return;
-        if (info) setUpdaterInfo(info);
-        if (cached?.ok && cached.hasCached && cached.data) {
-          setDataset({
-            suttas: cached.data.suttas || bundledSuttas,
-            notes: cached.data.notes || bundledNotes,
-            chapters: cached.data.chapters || bundledChapters,
-            axes: cached.data.axes || bundledAxes,
-            places: cached.data.places || bundledPlaces,
-            glossary: cached.data.glossary || bundledGlossary,
-            paraChapters: cached.data.paraChapters || bundledParaChapters
-          });
+        if (isStartup) {
+          const [info, cached] = await Promise.all([
+            api.getUpdaterInfo(),
+            api.getCachedContent()
+          ]);
+          if (cancelled) return;
+          if (info) setUpdaterInfo(info);
+          if (cached?.ok && cached.hasCached && cached.data) {
+            setDataset({
+              suttas: cached.data.suttas || bundledSuttas,
+              notes: cached.data.notes || bundledNotes,
+              chapters: cached.data.chapters || bundledChapters,
+              axes: cached.data.axes || bundledAxes,
+              places: cached.data.places || bundledPlaces,
+              glossary: cached.data.glossary || bundledGlossary,
+              paraChapters: cached.data.paraChapters || bundledParaChapters
+            });
+          }
+          setSplashStatus('Verificando actualizaciones…');
         }
-        setSplashStatus('Verificando actualizaciones…');
+
         const res = await api.checkUpdates();
         if (cancelled) return;
         setUpdateCheck(res);
-        if (res?.appUpdate?.hasUpdate || res?.contentUpdate?.hasUpdate) {
-          setSplashStatus('Actualización disponible');
-        } else {
-          setSplashStatus('Base de datos al día');
+
+        // Auto-apply hot content updates silently in background when available (keeping 100% offline cache!)
+        if (res?.contentUpdate?.hasUpdate && !res?.appUpdate?.isRequired) {
+          if (isStartup) setSplashStatus('Actualizando base de datos…');
+          const applied = await api.applyContentUpdate({
+            manifestUrl: res.contentUpdate.manifestUrl,
+            manifest: res.contentUpdate.manifest
+          });
+          if (!cancelled && applied?.ok && applied.data) {
+            setDataset({
+              suttas: applied.data.suttas || bundledSuttas,
+              notes: applied.data.notes || bundledNotes,
+              chapters: applied.data.chapters || bundledChapters,
+              axes: applied.data.axes || bundledAxes,
+              places: applied.data.places || bundledPlaces,
+              glossary: applied.data.glossary || bundledGlossary,
+              paraChapters: applied.data.paraChapters || bundledParaChapters
+            });
+            const freshInfo = await api.getUpdaterInfo();
+            if (!cancelled && freshInfo) setUpdaterInfo(freshInfo);
+            setAutoContentToast(`Base de contenidos actualizada automáticamente a v${applied.manifest?.contentVersion || ''}`);
+            setTimeout(() => setAutoContentToast(''), 6500);
+          }
+        }
+
+        if (res?.appUpdate?.hasUpdate) {
+          setUpdateBannerDismissed(false);
+          if (isStartup) setSplashStatus(`Nueva versión ${res.appUpdate.latestTag} disponible`);
+          if (res.appUpdate.isRequired) {
+            setTimeout(() => { if (!cancelled) setUpdateModalOpen(true); }, 3200);
+          }
+        } else if (isStartup) {
+          setSplashStatus('Enciclopedia al día');
         }
       } catch (_) {
-        if (!cancelled) setSplashStatus('Modo offline listo');
+        if (isStartup && !cancelled) setSplashStatus('Modo offline listo');
       }
     }
-    initUpdater();
-    return () => { cancelled = true; };
+
+    runCheck(true);
+    const timer = setInterval(() => runCheck(false), 4 * 60 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, []);
+
+  const handleDownloadAppUpdate = async () => {
+    const api = window.theravadaAPI;
+    const au = updateCheck?.appUpdate;
+    if (!api?.downloadAndInstallApp || !au) return;
+    setUpdateStatusMsg(null);
+    setDownloadProgress({ phase: 'downloading', percent: 0, message: 'Iniciando descarga…' });
+    const res = await api.downloadAndInstallApp({
+      installerUrl: au.installerUrl,
+      tagName: au.latestTag
+    });
+    if (!res?.ok) {
+      setDownloadProgress(null);
+      setUpdateStatusMsg({ type: 'error', text: res?.error || 'No se pudo descargar el instalador.' });
+    }
+  };
+
+  const handleQuitAndInstall = async () => {
+    const api = window.theravadaAPI;
+    if (api?.quitAndInstall) await api.quitAndInstall();
+  };
 
   const handleCheckUpdatesNow = async () => {
     const api = window.theravadaAPI;
@@ -723,6 +800,75 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {/* PROACTIVE TOP NOTIFICATION BANNER WHEN NEW APP VERSION IS PUBLISHED */}
+        {((updateCheck?.appUpdate?.hasUpdate && !updateBannerDismissed) || previewBanner) && (
+          <div className={`proactive-update-bar ${updateCheck?.appUpdate?.isRequired ? 'required' : ''}`}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexWrap: 'wrap' }}>
+              <span className="badge-gold" style={{ background: '#D4A44E', color: '#0E241B', fontWeight: 800 }}>
+                {updateCheck?.appUpdate?.isRequired ? 'ACTUALIZACIÓN RECOMENDADA' : 'NUEVA VERSIÓN'}
+              </span>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                {previewBanner
+                  ? 'Vista previa: «Nueva versión v2.6.0 disponible con mejoras y nuevos contenidos»'
+                  : `Ya está disponible ${updateCheck.appUpdate.latestTag} (tenés instalada v${updaterInfo.appVersion}).`}
+              </span>
+              {downloadProgress?.phase === 'downloading' && (
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#F4DA93' }}>
+                  Descargando {downloadProgress.percent || 0}%…
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {previewBanner ? (
+                <button className="btn" style={{ padding: '4px 10px', fontSize: 11.5, background: '#D4A44E', color: '#0E241B', border: 'none', fontWeight: 700 }} onClick={() => setPreviewBanner(false)}>
+                  Cerrar vista previa
+                </button>
+              ) : (
+                <>
+                  {downloadProgress?.phase === 'ready-auto' || downloadProgress?.phase === 'downloaded-file' ? (
+                    <button className="btn" style={{ padding: '4px 11px', fontSize: 11.5, background: '#D4A44E', color: '#0E241B', border: 'none', fontWeight: 700 }} onClick={handleQuitAndInstall}>
+                      {downloadProgress.phase === 'ready-auto' ? 'Instalar y reiniciar' : 'Abrir instalador'}
+                    </button>
+                  ) : (
+                    <button
+                      className="btn"
+                      style={{ padding: '4px 11px', fontSize: 11.5, background: '#D4A44E', color: '#0E241B', border: 'none', fontWeight: 700 }}
+                      disabled={downloadProgress?.phase === 'downloading'}
+                      onClick={handleDownloadAppUpdate}
+                    >
+                      {downloadProgress?.phase === 'downloading' ? `Descargando ${downloadProgress.percent || 0}%…` : 'Actualizar ahora'}
+                    </button>
+                  )}
+                  <button
+                    className="btn"
+                    style={{ padding: '4px 9px', fontSize: 11.5, background: 'rgba(255,255,255,0.12)', color: '#F4E8CD', borderColor: 'rgba(244,225,180,0.3)' }}
+                    onClick={() => setUpdateModalOpen(true)}
+                  >
+                    Ver novedades
+                  </button>
+                  {!updateCheck?.appUpdate?.isRequired && (
+                    <button
+                      className="btn btn-ghost"
+                      style={{ padding: 4, color: 'rgba(244,225,180,0.8)' }}
+                      onClick={() => setUpdateBannerDismissed(true)}
+                      title="Recordar en el próximo inicio"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* SUBTLE TOAST WHEN CONTENT AUTO-UPDATED SILENTLY FROM FIREBASE */}
+        {autoContentToast && (
+          <div className="auto-content-toast">
+            <Sparkles size={13} /> {autoContentToast}
+          </div>
+        )}
 
         <div className="workspace-body">
           {/* ================= VIEW 1: HOME ================= */}
@@ -1568,16 +1714,20 @@ export default function App() {
         checkResult={updateCheck}
         checking={checkingUpdates}
         applyingContent={applyingContent}
+        downloadProgress={downloadProgress}
         statusMsg={updateStatusMsg}
         datasetCounts={datasetCounts}
         onCheckNow={handleCheckUpdatesNow}
         onApplyContent={handleApplyContentUpdate}
+        onDownloadApp={handleDownloadAppUpdate}
+        onQuitAndInstall={handleQuitAndInstall}
         onClearContentCache={handleClearContentCache}
         onSaveManifestUrl={handleSaveManifestUrl}
         onReplaySplash={() => {
-          setSplashStatus('Base de datos al día');
+          setSplashStatus('Enciclopedia al día');
           setShowSplash(true);
         }}
+        onSimulateBanner={() => setPreviewBanner(true)}
       />
     </div>
   );

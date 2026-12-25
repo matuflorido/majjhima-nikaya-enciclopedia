@@ -1,0 +1,11 @@
+node_modules/
+dist/
+release/
+assets/
+.DS_Store
+*.log
+*.key
+.env
+.env.*
+theravada-cache/
+tts-audio-cache/

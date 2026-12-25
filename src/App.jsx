@@ -1,0 +1,1204 @@
+import React, { useMemo, useState, useEffect } from 'react';
+import {
+  Home, Search, Layers, BookOpen, MapPin, Image as ImageIcon, BookA,
+  Moon, Sun, Sparkles, ArrowRight, Filter, Compass, Volume2,
+  ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle
+} from 'lucide-react';
+
+import suttasData from './data/suttas.json';
+import notesData from './data/notes.json';
+import chaptersData from './data/chapters.json';
+import axesData from './data/axes.json';
+import placesData from './data/places.json';
+import glossaryData from './data/glossary.json';
+import paraChaptersData from './data/para_chapters.json';
+
+import {
+  buildParagraphIndex,
+  searchParagraphs,
+  normalizeText
+} from './utils/searchEngine';
+import { findConceptGuide, searchScholarlyNotes } from './utils/smartAdvisor';
+
+import AtlasView from './components/AtlasView';
+import PhraseInspector from './components/PhraseInspector';
+import IllustrationsView, { SUTTA_ILLUSTRATIONS, CHAPTER_ILLUSTRATIONS } from './components/IllustrationsView';
+import GlossaryView from './components/GlossaryView';
+import AudioReaderBar from './components/AudioReaderBar';
+import RichParagraphText from './components/RichParagraphText';
+
+const QUICK_TOPICS = [
+  'no yo',
+  'suññatā',
+  'impermanencia',
+  'origen dependiente',
+  'esfera de los sentidos',
+  'meditación',
+  'sufrimiento',
+  'kamma',
+  'nibbāna',
+  'pensamientos',
+  'muerte'
+];
+
+const CHAPTER_GROUPS = [
+  'Fundamentos de la Realidad',
+  'Anatomía de la Experiencia',
+  'Entrenamiento y Meditación',
+  'Ética, Sabiduría y Vida Santa'
+];
+
+function highlightText(text, terms) {
+  if (!terms || !terms.length) return text;
+  const escaped = terms
+    .filter((t) => t.length >= 3)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!escaped.length) return text;
+  const rx = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = text.split(rx);
+  return parts.map((part, i) =>
+    i % 2 === 1 ? <mark key={i}>{part}</mark> : part
+  );
+}
+
+export default function App() {
+  const [view, setView] = useState('home');
+  const [dark, setDark] = useState(false);
+  const [fontScale, setFontScale] = useState(1);
+  const [showInlineNotes, setShowInlineNotes] = useState(true);
+
+  // Navigation state
+  const [activeChapterNum, setActiveChapterNum] = useState(1);
+  const [activeSuttaNum, setActiveSuttaNum] = useState(9);
+  const [librarySort, setLibrarySort] = useState('axis'); // 'axis' | 'canonical' | 'place'
+  const [libraryFilter, setLibraryFilter] = useState('');
+  const [expandedPlaceId, setExpandedPlaceId] = useState('savatthi');
+  const [expandedAxisId, setExpandedAxisId] = useState(1);
+  const [atlasPlaceId, setAtlasPlaceId] = useState('savatthi');
+
+  // Intelligent Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMode, setSearchMode] = useState('paragraphs'); // 'paragraphs' | 'notes' | 'suttas'
+  const [searchAxisFilter, setSearchAxisFilter] = useState(0);
+
+  // Right Scholarly Inspector state
+  const [inspectorSelection, setInspectorSelection] = useState(null);
+
+  // Inline Comment / Glossary Floating Pop-up state
+  const [popup, setPopup] = useState(null); // { kind: 'note'|'glossary', x, y, mn?, note?, entry?, paraBlk? }
+
+  // Audio Reader state
+  const [audioOpen, setAudioOpen] = useState(false);
+  const [audioIndex, setAudioIndex] = useState(0);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  }, [dark]);
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') setPopup(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Fast lookups
+  const suttasById = useMemo(() => {
+    const map = {};
+    suttasData.forEach((s) => { map[s.num] = s; });
+    return map;
+  }, []);
+
+  const placesById = useMemo(() => {
+    const map = {};
+    placesData.forEach((p) => { map[p.id] = p; });
+    return map;
+  }, []);
+
+  const axesById = useMemo(() => {
+    const map = {};
+    axesData.forEach((a) => { map[a.id] = a; });
+    return map;
+  }, []);
+
+  const glossaryMap = useMemo(() => {
+    const map = {};
+    glossaryData.forEach((g) => {
+      const k = normalizeText(g.term);
+      if (k && !map[k]) map[k] = g;
+    });
+    return map;
+  }, []);
+
+  const paraIndex = useMemo(() => buildParagraphIndex(suttasData), []);
+
+  // Intelligent Search calculations
+  const conceptGuide = useMemo(() => findConceptGuide(searchQuery), [searchQuery]);
+
+  const searchResults = useMemo(() => {
+    if (!searchQuery.trim()) return { terms: [], results: [], totalMatches: 0 };
+    return searchParagraphs(paraIndex, searchQuery, { axisFilter: searchAxisFilter, limit: 150 });
+  }, [paraIndex, searchQuery, searchAxisFilter]);
+
+  const noteSearchResults = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    return searchScholarlyNotes(notesData, suttasById, searchResults.terms, 60);
+  }, [searchQuery, searchResults.terms, suttasById]);
+
+  const glossSearchHits = useMemo(() => {
+    const nq = normalizeText(searchQuery).trim();
+    if (nq.length < 3) return [];
+    return glossaryData.filter(
+      (g) => normalizeText(g.term).includes(nq) || normalizeText(g.def).includes(nq)
+    ).slice(0, 6);
+  }, [searchQuery]);
+
+  const suttaSearchResults = useMemo(() => {
+    const q = normalizeText(searchQuery).trim();
+    if (!q) return [];
+    const byMn = new Map();
+    for (const r of searchResults.results) {
+      if (!byMn.has(r.mn)) byMn.set(r.mn, { sutta: suttasById[r.mn], count: 0, sample: r });
+      byMn.get(r.mn).count += 1;
+    }
+    return [...byMn.values()].sort((a, b) => b.count - a.count);
+  }, [searchResults, searchQuery, suttasById]);
+
+  // Dynamically detect top matching Encyclopedia chapters for ANY query!
+  const dynamicChapterMatches = useMemo(() => {
+    if (!searchResults.results.length) return [];
+    const counts = {};
+    for (const r of searchResults.results.slice(0, 100)) {
+      for (const pn of r.nums || []) {
+        const chIds = paraChaptersData[`${r.mn}:${pn}`] || [];
+        chIds.forEach((cid) => { counts[cid] = (counts[cid] || 0) + 1; });
+      }
+    }
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([cid, cnt]) => ({ ch: chaptersData.find((c) => c.num === Number(cid)), cnt }))
+      .filter((x) => x.ch);
+  }, [searchResults.results]);
+
+  const activeChapter = chaptersData.find((c) => c.num === activeChapterNum) || chaptersData[0];
+  const activeSutta = suttasById[activeSuttaNum] || suttasData[0];
+
+  // Audio session queue
+  const audioSession = useMemo(() => {
+    if (view === 'library' && activeSutta) {
+      const items = activeSutta.blocks
+        .filter((b) => b.type === 'para')
+        .map((b) => ({ id: `sutta-p-${activeSutta.num}-${b.label}`, label: b.label, text: b.text }));
+      return { title: `MN ${activeSutta.num} · ${activeSutta.pali}`, items };
+    }
+    if (view === 'chapters' && activeChapter) {
+      const items = [];
+      activeChapter.passages.forEach((pas, pIdx) => {
+        pas.blocks.forEach((b, bIdx) => {
+          if (b.type === 'para') {
+            items.push({ id: `ch-p-${activeChapter.num}-${pIdx}-${bIdx}`, label: `MN ${pas.mn}.${b.label}`, text: b.text });
+          }
+        });
+      });
+      return { title: `Cap. ${activeChapter.num} · ${activeChapter.shortTitle || activeChapter.title}`, items };
+    }
+    return { title: '', items: [] };
+  }, [view, activeSutta, activeChapter]);
+
+  const handleAudioIndexChange = (nextIdx) => {
+    setAudioIndex(nextIdx);
+    const it = audioSession.items[nextIdx];
+    if (it) {
+      const el = document.getElementById(it.id);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
+  // Actions
+  const openSutta = (mnNum, targetLabel = null) => {
+    setPopup(null);
+    setActiveSuttaNum(mnNum);
+    setAudioIndex(0);
+    const s = suttasById[mnNum];
+    if (s) {
+      setExpandedPlaceId(s.place);
+      setExpandedAxisId(s.axis);
+    }
+    setView('library');
+    if (targetLabel) {
+      setTimeout(() => {
+        const el = document.getElementById(`sutta-p-${mnNum}-${targetLabel}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+    }
+  };
+
+  const openChapter = (chNum) => {
+    setPopup(null);
+    setActiveChapterNum(chNum);
+    setAudioIndex(0);
+    setView('chapters');
+  };
+
+  const openPlace = (placeId) => {
+    setPopup(null);
+    setAtlasPlaceId(placeId);
+    setView('atlas');
+  };
+
+  const triggerSearch = (term) => {
+    setPopup(null);
+    setSearchQuery(term);
+    setSearchMode('paragraphs');
+    setView('search');
+  };
+
+  const inspectParagraph = (mn, blk) => {
+    const s = suttasById[mn];
+    if (!s) return;
+    const winSel = window.getSelection()?.toString().trim() || '';
+    const highlightPhrase = winSel.length >= 4 && blk.text.includes(winSel) ? winSel : '';
+    setInspectorSelection({
+      mn,
+      sutta: s,
+      label: blk.label,
+      nums: blk.nums,
+      text: blk.text,
+      highlightPhrase
+    });
+  };
+
+  // Smart positioning for inline Comment / Glossary Pop-up
+  const computePopupPos = (evt) => {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const popW = 430;
+    const popH = 290;
+    let x = evt.clientX - popW / 2;
+    let y = evt.clientY + 18;
+    if (x < 18) x = 18;
+    if (x + popW > W - 18) x = W - popW - 18;
+    if (y + popH > H - 24) y = Math.max(54, evt.clientY - popH - 14);
+    return { x, y };
+  };
+
+  const handleOpenNotePopup = (mn, noteNum, paraBlk, evt) => {
+    const list = notesData[String(mn)] || [];
+    const noteObj = list.find((n) => n.num === noteNum);
+    if (!noteObj) return;
+    const pos = computePopupPos(evt);
+    setPopup({ kind: 'note', mn, note: noteObj, paraBlk, ...pos });
+  };
+
+  const handleOpenGlossaryPopup = (entry, evt) => {
+    const pos = computePopupPos(evt);
+    setPopup({ kind: 'glossary', entry, ...pos });
+  };
+
+  const filteredSuttas = useMemo(() => {
+    const q = normalizeText(libraryFilter).trim();
+    if (!q) return suttasData;
+    return suttasData.filter(
+      (s) =>
+        `mn ${s.num}`.includes(q) ||
+        String(s.num) === q ||
+        normalizeText(s.pali).includes(q) ||
+        normalizeText(s.es).includes(q) ||
+        normalizeText(s.summary).includes(q)
+    );
+  }, [libraryFilter]);
+
+  const speakingItemId = audioOpen ? audioSession.items[audioIndex]?.id : null;
+  const suttaIllustration = SUTTA_ILLUSTRATIONS[activeSutta?.num];
+  const chapterIllustration = CHAPTER_ILLUSTRATIONS[activeChapter?.num];
+
+  return (
+    <div className="app-shell">
+      {/* Left Persistent Sidebar */}
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <img src="./illustrations/app_icon.jpg" alt="Dharmachakra" />
+          <div>
+            <div className="brand-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              Majjhima Nikāya
+              <span style={{ fontSize: 9.5, fontWeight: 800, padding: '1px 5px', borderRadius: 4, background: 'var(--gold)', color: '#FFF', letterSpacing: 0.6 }}>BETA</span>
+            </div>
+            <div className="brand-sub">Enciclopedia Theravāda</div>
+          </div>
+        </div>
+
+        <nav className="nav-list">
+          <button className={`nav-item ${view === 'home' ? 'active' : ''}`} onClick={() => setView('home')}>
+            <Home size={16} /> Inicio
+          </button>
+          <button className={`nav-item ${view === 'search' ? 'active' : ''}`} onClick={() => setView('search')}>
+            <Search size={16} /> Buscador Guiado
+            <span className="nav-badge">Guía</span>
+          </button>
+          <button className={`nav-item ${view === 'chapters' ? 'active' : ''}`} onClick={() => setView('chapters')}>
+            <Layers size={16} /> Enciclopedia por Temas
+            <span className="nav-badge">19</span>
+          </button>
+          <button className={`nav-item ${view === 'library' ? 'active' : ''}`} onClick={() => setView('library')}>
+            <BookOpen size={16} /> Biblioteca Completa
+            <span className="nav-badge">152</span>
+          </button>
+          <button className={`nav-item ${view === 'atlas' ? 'active' : ''}`} onClick={() => setView('atlas')}>
+            <MapPin size={16} /> Atlas Histórico / Actual
+            <span className="nav-badge">17</span>
+          </button>
+          <button className={`nav-item ${view === 'gallery' ? 'active' : ''}`} onClick={() => setView('gallery')}>
+            <ImageIcon size={16} /> Ilustraciones y Símiles
+            <span className="nav-badge">12</span>
+          </button>
+          <button className={`nav-item ${view === 'glossary' ? 'active' : ''}`} onClick={() => setView('glossary')}>
+            <BookA size={16} /> Glosario Pāli–Español
+            <span className="nav-badge">580</span>
+          </button>
+        </nav>
+
+        <div className="sidebar-footer">
+          <span>v2.3.0-beta.2</span>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button className="btn btn-ghost" style={{ padding: '3px 6px', fontSize: 11 }} onClick={() => setFontScale((s) => Math.max(0.85, +(s - 0.08).toFixed(2)))} title="Reducir texto">A-</button>
+            <button className="btn btn-ghost" style={{ padding: '3px 6px', fontSize: 11 }} onClick={() => setFontScale((s) => Math.min(1.3, +(s + 0.08).toFixed(2)))} title="Aumentar texto">A+</button>
+            <button className="btn btn-ghost" style={{ padding: 4 }} onClick={() => setDark((d) => !d)} title="Cambiar tema claro/oscuro">
+              {dark ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="main-col">
+        <header
+          className="titlebar-drag"
+          style={window.theravadaAPI?.platform !== 'darwin' ? { paddingLeft: 18 } : undefined}
+        >
+          <div className="global-search-box">
+            <Search size={14} color="var(--ink-subtle)" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (view !== 'search' && e.target.value.trim().length >= 2) setView('search');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchQuery.trim()) setView('search');
+              }}
+              placeholder="Buscar tema, pregunta o término (ej. no yo, vacuidad, impermanencia, karma)…"
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {(view === 'library' || view === 'chapters') && (
+              <>
+                <button
+                  className={`btn ${showInlineNotes ? 'btn-primary' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => setShowInlineNotes((v) => !v)}
+                  title="Mostrar u ocultar pop-ups de comentarios [1][2] y glosario dentro del texto"
+                >
+                  <MessageSquareText size={13} /> Comentarios en texto
+                </button>
+                <button
+                  className={`btn ${audioOpen ? 'btn-primary' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => setAudioOpen((o) => !o)}
+                >
+                  <Volume2 size={13} /> {audioOpen ? 'Ocultar voz' : 'Escuchar'}
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+
+        <div className="workspace-body">
+          {/* ================= VIEW 1: HOME ================= */}
+          {view === 'home' && (
+            <div className="content-scroll">
+              <div style={{ maxWidth: 1080, margin: '0 auto' }}>
+                <div className="sutta-hero" style={{ display: 'grid', gridTemplateColumns: '1.32fr 1fr', gap: 24, alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase', color: 'var(--gold)' }}>
+                      Canon Pāli · Sutta Piṭaka · Escuela Theravāda
+                    </div>
+                    <h1 style={{ fontSize: 32, margin: '8px 0 8px' }}>
+                      Enciclopedia Interactiva del Majjhima Nikāya
+                    </h1>
+                    <p style={{ fontSize: 14.2, color: 'var(--ink-muted)', lineHeight: 1.6, margin: '0 0 16px' }}>
+                      Estudiá o <strong>escuchá en voz alta</strong> los <strong>152 suttas completos</strong> con <strong>1.371 notas pop-up de Bhikkhu Bodhi y Buddhaghosa (MA)</strong> integradas dentro del texto, <strong>buscador guiado por ángulos doctrinales</strong>, <strong>19 temas ordenados</strong> y <strong>Atlas interactivo con rutas a pie</strong>.
+                    </p>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button className="btn btn-primary" onClick={() => setView('search')}>
+                        <Sparkles size={14} /> Buscador Guiado
+                      </button>
+                      <button className="btn" onClick={() => setView('chapters')}>
+                        <Layers size={14} /> 19 Temas Ordenados
+                      </button>
+                      <button className="btn" onClick={() => setView('atlas')}>
+                        <Compass size={14} /> Atlas y Rutas a Pie
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)', boxShadow: 'var(--shadow-md)', cursor: 'pointer' }} onClick={() => setView('gallery')}>
+                    <img src="./illustrations/ill_raft_mn22.jpg" alt="El símil de la balsa" style={{ width: '100%', display: 'block', aspectRatio: '16/10', objectFit: 'cover' }} />
+                  </div>
+                </div>
+
+                <div className="card" style={{ marginBottom: 20 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginBottom: 10 }}>
+                    <Sparkles size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
+                    Exploración inteligente guiada (te orienta por ángulos y rutas de lectura)
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                    {QUICK_TOPICS.map((t) => (
+                      <button key={t} className="chip" onClick={() => triggerSearch(t)}>
+                        <Search size={11} /> {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 21, margin: 0 }}>Ilustraciones pintadas de grandes símiles</h2>
+                  <button className="btn btn-ghost" onClick={() => setView('gallery')}>Ver las 12 obras <ArrowRight size={14} /></button>
+                </div>
+                <div className="grid-3" style={{ marginBottom: 24 }}>
+                  {[22, 121, 28].map((mn) => {
+                    const item = SUTTA_ILLUSTRATIONS[mn];
+                    return (
+                      <div key={mn} className="ill-card" style={{ cursor: 'pointer' }} onClick={() => openSutta(mn)}>
+                        <img src={item.img} alt={item.title} className="ill-media" />
+                        <div style={{ padding: '11px 13px' }}>
+                          <span className="badge-mn">MN {mn}</span>
+                          <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: 14.5, marginTop: 5 }}>{item.title}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= VIEW 2: HYPER-INTELLIGENT GUIDED SEARCH ================= */}
+          {view === 'search' && (
+            <div className="content-scroll">
+              <div style={{ maxWidth: 960, margin: '0 auto' }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.2, textTransform: 'uppercase', color: 'var(--gold)' }}>
+                  Buscador Inteligente y Guía de Orientación Doctrinal
+                </div>
+                <h1 style={{ fontFamily: 'var(--font-serif)', fontSize: 27, margin: '4px 0 14px' }}>
+                  Explorar por Concepto, Preguntas y Comentarios
+                </h1>
+
+                {/* Main Search Input + 3 Layer Tabs (Paragraphs, Scholarly Notes, Suttas) */}
+                <div className="card" style={{ padding: 16, marginBottom: 16 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div className="global-search-box" style={{ flex: 1, minWidth: 260, padding: '8px 12px' }}>
+                      <Search size={15} color="var(--accent)" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Ej: no yo, vacuidad, impermanencia, origen dependiente, muerte, karma, miedo…"
+                        autoFocus
+                      />
+                    </div>
+                    <button className={`btn ${searchMode === 'paragraphs' ? 'btn-primary' : ''}`} onClick={() => setSearchMode('paragraphs')}>
+                      Párrafos ({searchResults.totalMatches})
+                    </button>
+                    <button className={`btn ${searchMode === 'notes' ? 'btn-primary' : ''}`} onClick={() => setSearchMode('notes')}>
+                      Comentarios BB/MA ({noteSearchResults.length})
+                    </button>
+                    <button className={`btn ${searchMode === 'suttas' ? 'btn-primary' : ''}`} onClick={() => setSearchMode('suttas')}>
+                      Suttas ({suttaSearchResults.length})
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 11, alignItems: 'center' }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-subtle)', marginRight: 2 }}>
+                      <Filter size={12} style={{ verticalAlign: -2 }} /> Filtrar por Eje:
+                    </span>
+                    <button className={`chip ${searchAxisFilter === 0 ? 'active' : ''}`} onClick={() => setSearchAxisFilter(0)}>Todos</button>
+                    {axesData.map((ax) => (
+                      <button
+                        key={ax.id}
+                        className={`chip ${searchAxisFilter === ax.id ? 'active' : ''}`}
+                        onClick={() => setSearchAxisFilter(ax.id)}
+                      >
+                        {ax.id}. {ax.title.split(':')[0].split(',')[0].slice(0, 20)}
+                      </button>
+                    ))}
+                  </div>
+
+                  {searchResults.terms.length > 1 && (
+                    <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 9 }}>
+                      Expansión semántica Pāli/Español activa: buscando simultáneamente <strong>{searchResults.terms.join(' · ')}</strong>
+                    </div>
+                  )}
+                </div>
+
+                {/* CURATED SMART ORIENTATION ADVISOR (Interactive questions + progressive reading path!) */}
+                {conceptGuide && (
+                  <div className="advisor-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
+                      <div>
+                        <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.9, color: 'var(--accent)' }}>
+                          <HelpCircle size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
+                          Asistente de Orientación Doctrinal
+                        </div>
+                        <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 21, margin: '3px 0 6px' }}>
+                          {conceptGuide.title}
+                        </h2>
+                      </div>
+                      <button className="btn btn-primary" onClick={() => openChapter(conceptGuide.chapterNum)}>
+                        <Layers size={13} /> Abrir Capítulo {conceptGuide.chapterNum} completo
+                      </button>
+                    </div>
+
+                    <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.55, margin: '0 0 14px' }}>
+                      {conceptGuide.overview}
+                    </p>
+
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)', marginBottom: 8 }}>
+                      {conceptGuide.question}
+                    </div>
+                    <div className="grid-2" style={{ gap: 8, marginBottom: 14 }}>
+                      {conceptGuide.angles.map((ang) => (
+                        <div key={ang.label} className="angle-btn" onClick={() => openSutta(ang.sutta, ang.para)}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 3 }}>
+                            <strong style={{ fontSize: 12.8, color: 'var(--accent)' }}>{ang.label}</strong>
+                            <span className="badge-mn" style={{ fontSize: 10 }}>MN {ang.sutta}.{ang.para}</span>
+                          </div>
+                          <div style={{ fontSize: 11.8, color: 'var(--ink-muted)' }}>{ang.desc}</div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Progressive reading path + related concepts */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+                        <strong style={{ color: 'var(--gold)' }}>Ruta sugerida:</strong>
+                        {conceptGuide.readingPath.map((rp) => (
+                          <button key={rp.mn} className="chip" onClick={() => openSutta(rp.mn)}>
+                            <strong>{rp.level}:</strong> MN {rp.mn} · {rp.note}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', fontSize: 11.5 }}>
+                        <span style={{ color: 'var(--ink-subtle)' }}>Relacionados:</span>
+                        {conceptGuide.related.map((rel) => (
+                          <button key={rel} className="chip" style={{ fontSize: 11 }} onClick={() => setSearchQuery(rel)}>{rel}</button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* DYNAMIC ORIENTATION FOR ANY OTHER FREE QUERY */}
+                {!conceptGuide && searchQuery.trim().length >= 3 && (dynamicChapterMatches.length > 0 || glossSearchHits.length > 0) && (
+                  <div className="advisor-card" style={{ padding: '14px 18px' }}>
+                    <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginBottom: 6 }}>
+                      <Sparkles size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
+                      Orientación automática para «{searchQuery}»
+                    </div>
+                    {dynamicChapterMatches.length > 0 && (
+                      <div style={{ marginBottom: 10 }}>
+                        <div style={{ fontSize: 12.3, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                          ¿Querés ir directo al capítulo temático donde más se desarrolla este concepto?
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                          {dynamicChapterMatches.map(({ ch, cnt }) => (
+                            <button key={ch.num} className="btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => openChapter(ch.num)}>
+                              <Layers size={12} /> <strong>{ch.shortTitle}</strong> ({cnt} coinc.)
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {glossSearchHits.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                        <span style={{ fontSize: 11.5, color: 'var(--gold)', fontWeight: 700 }}>En Glosario Pāli:</span>
+                        {glossSearchHits.map((g) => (
+                          <span key={g.term} className="badge-gold" style={{ fontWeight: 500 }}>
+                            <strong>{g.term}:</strong> {g.def.slice(0, 60)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Search results body */}
+                {!searchQuery.trim() ? (
+                  <div className="card-soft">
+                    <div style={{ fontWeight: 700, marginBottom: 10 }}>Elegí un concepto para abrir su guía de orientación y buscar todos sus pasajes y comentarios:</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                      {QUICK_TOPICS.map((t) => (
+                        <button key={t} className="chip" onClick={() => setSearchQuery(t)}>
+                          <Sparkles size={11} /> {t}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : searchMode === 'paragraphs' ? (
+                  <div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
+                      Mostrando <strong>{searchResults.results.length}</strong> de <strong>{searchResults.totalMatches}</strong> párrafos coincidentes. Hacé clic en cualquiera para abrir sus <strong>Notas Theravāda y Pāli</strong>.
+                    </div>
+                    {searchResults.results.map((r, i) => (
+                      <div
+                        key={`${r.mn}-${r.label}-${i}`}
+                        className="card"
+                        style={{
+                          cursor: 'pointer',
+                          borderLeft: inspectorSelection?.mn === r.mn && inspectorSelection?.label === r.label
+                            ? '4px solid var(--accent)' : '1px solid var(--border)'
+                        }}
+                        onClick={() => inspectParagraph(r.mn, r)}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                            <span className="badge-mn">MN {r.mn} · §{r.label}</span>
+                            <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 14.5 }}>{r.pali}</strong>
+                            <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontStyle: 'italic' }}>— {r.es}</span>
+                          </div>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <span className="badge-gold">Orig. p. {r.bookPage}</span>
+                            <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={(e) => { e.stopPropagation(); openSutta(r.mn, r.label); }}>
+                              Leer en contexto
+                            </button>
+                          </div>
+                        </div>
+                        {r.subhead && <div style={{ fontSize: 10.8, fontWeight: 700, color: 'var(--gold)', marginBottom: 4 }}>{r.subhead}</div>}
+                        <div style={{ fontFamily: 'var(--font-serif)', fontSize: 14.6 * fontScale, lineHeight: 1.65 }}>
+                          {highlightText(r.text, searchResults.terms)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : searchMode === 'notes' ? (
+                  <div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
+                      <strong>{noteSearchResults.length}</strong> comentarios eruditos de <strong>Bhikkhu Bodhi, Buddhaghosa (MA) y MṬ</strong> hablan sobre «{searchQuery}»:
+                    </div>
+                    {noteSearchResults.map(({ mn, sutta, note }, i) => (
+                      <div key={`${mn}-n-${note.num}-${i}`} className="card" style={{ borderLeft: '3px solid var(--gold)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span className="badge-mn">MN {mn} · Nota {note.num}</span>
+                            <strong style={{ fontSize: 13.5 }}>{sutta.pali}</strong>
+                            {note.sources.map((src) => (
+                              <span key={src} className="badge-gold" style={{ fontSize: 10 }}>{src}</span>
+                            ))}
+                          </div>
+                          <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => openSutta(mn)}>
+                            Abrir MN {mn}
+                          </button>
+                        </div>
+                        <div style={{ fontSize: 13.5, lineHeight: 1.6 }}>
+                          {highlightText(note.text, searchResults.terms)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
+                      <strong>{suttaSearchResults.length}</strong> suttas contienen coincidencias para «{searchQuery}»:
+                    </div>
+                    {suttaSearchResults.map(({ sutta, count, sample }) => (
+                      <div key={sutta.num} className="card" style={{ cursor: 'pointer' }} onClick={() => openSutta(sutta.num, sample.label)}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span className="badge-mn">MN {sutta.num}</span>
+                            <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 16 }}>{sutta.pali}</strong>
+                            <span style={{ color: 'var(--ink-muted)', fontStyle: 'italic', fontSize: 13.5 }}>— {sutta.es}</span>
+                          </div>
+                          <span className="badge-gold">{count} párrafos</span>
+                        </div>
+                        <div style={{ fontSize: 12.8, color: 'var(--ink-muted)', marginBottom: 6 }}>{sutta.summary}</div>
+                        <div style={{ fontSize: 12.3, color: 'var(--ink-subtle)', fontStyle: 'italic' }}>
+                          Muestra (§{sample.label}): «{sample.text.slice(0, 200)}…»
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ================= VIEW 3: ENCYCLOPEDIA BY 19 CHAPTERS (CLEAN HIERARCHY) ================= */}
+          {view === 'chapters' && (
+            <div className="split-view">
+              <div className="list-col" style={{ width: 325 }}>
+                <div className="list-col-head">
+                  <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent)', letterSpacing: 0.8 }}>
+                    Enciclopedia por Temas
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    19 temas agrupados en 4 pilares · 488 pasajes
+                  </div>
+                </div>
+                <div className="list-col-scroll">
+                  {CHAPTER_GROUPS.map((grpName, gi) => {
+                    const grpChapters = chaptersData.filter((c) => c.group === grpName);
+                    return (
+                      <div key={grpName} style={{ marginBottom: 14 }}>
+                        <div style={{
+                          fontSize: 10.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8,
+                          color: 'var(--gold)', padding: '6px 9px 4px', borderBottom: '1px solid var(--border)', marginBottom: 5
+                        }}>
+                          {['I', 'II', 'III', 'IV'][gi]}. {grpName}
+                        </div>
+                        {grpChapters.map((ch) => (
+                          <button
+                            key={ch.num}
+                            className={`list-row ${ch.num === activeChapter.num ? 'active' : ''}`}
+                            style={{ padding: '9px 11px' }}
+                            onClick={() => { setActiveChapterNum(ch.num); setAudioIndex(0); }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
+                              <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: 15, color: 'var(--ink)', lineHeight: 1.25 }}>
+                                {ch.shortTitle || ch.title}
+                              </div>
+                              <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--accent)', whiteSpace: 'nowrap' }}>
+                                {ch.passage_count}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2, lineHeight: 1.35 }}>
+                              {ch.subtitle}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="content-scroll">
+                <div className="reader-wrap">
+                  <div className="sutta-hero">
+                    {chapterIllustration && (
+                      <img src={chapterIllustration.img} alt={chapterIllustration.title} className="sutta-banner-img" />
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="badge-mn">{activeChapter.group} · Tema {activeChapter.num}</span>
+                        <span className="badge-gold">{activeChapter.sutta_count} suttas · {activeChapter.passage_count} pasajes</span>
+                      </div>
+                      <button className="btn btn-primary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => setAudioOpen(true)}>
+                        <Volume2 size={13} /> Escuchar capítulo
+                      </button>
+                    </div>
+                    <h1>{activeChapter.shortTitle || activeChapter.title}</h1>
+                    <div className="subtitle">{activeChapter.subtitle}</div>
+                    <p style={{ fontSize: 13.8, color: 'var(--ink-muted)', margin: '6px 0 0', lineHeight: 1.56 }}>
+                      {activeChapter.desc}
+                    </p>
+                  </div>
+
+                  {activeChapter.passages.map((pas, idxP) => {
+                    const place = placesById[suttasById[pas.mn]?.place];
+                    return (
+                      <section key={`${pas.mn}-${pas.sec_range}-${idxP}`} style={{ marginBottom: 28 }}>
+                        <div
+                          className="card-soft"
+                          style={{
+                            borderLeft: pas.is_core ? '4px solid var(--accent)' : '4px solid var(--gold)',
+                            background: pas.is_core ? 'var(--bg-tint)' : 'var(--bg-amber)',
+                            marginBottom: 10
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                              <span className={pas.is_core ? 'badge-mn' : 'badge-gold'}>
+                                {pas.is_core ? '★ EXPOSICIÓN CENTRAL' : 'COMPLEMENTARIO'} · MN {pas.mn} ({pas.sec_range})
+                              </span>
+                              <span style={{ fontSize: 11.5, color: 'var(--ink-subtle)' }}>Orig. p. {pas.book_page}</span>
+                            </div>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {place && (
+                                <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => openPlace(place.id)}>
+                                  <MapPin size={11} /> {place.pali.split('(')[0].trim()}
+                                </button>
+                              )}
+                              <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => openSutta(pas.mn)}>
+                                <BookOpen size={11} /> Sutta completo
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: 16.5, marginTop: 6 }}>
+                            {pas.pali_title} <span style={{ fontWeight: 400, fontStyle: 'italic', color: 'var(--ink-muted)' }}>— {pas.es_title}</span>
+                          </div>
+                        </div>
+
+                        {pas.blocks.map((blk, bi) => {
+                          if (blk.type === 'subhead') return <div key={bi} className="sutta-subhead">{blk.text}</div>;
+                          const domId = `ch-p-${activeChapter.num}-${idxP}-${bi}`;
+                          const isSpeaking = speakingItemId === domId;
+                          return (
+                            <div
+                              key={bi}
+                              id={domId}
+                              className={`sutta-para ${isSpeaking ? 'speaking' : ''} ${inspectorSelection?.mn === pas.mn && inspectorSelection?.label === blk.label ? 'selected' : ''}`}
+                              style={{ fontSize: `${15.6 * fontScale}px` }}
+                              onClick={() => inspectParagraph(pas.mn, blk)}
+                            >
+                              <span className="inspect-hint">Inspector Theravāda</span>
+                              <span className="pnum">§{blk.label}.</span>
+                              <RichParagraphText
+                                text={blk.text}
+                                richText={blk.richText}
+                                mn={pas.mn}
+                                showInlineNotes={showInlineNotes}
+                                glossaryMap={glossaryMap}
+                                onClickNote={(mn, nNum, ev) => handleOpenNotePopup(mn, nNum, blk, ev)}
+                                onClickGlossary={handleOpenGlossaryPopup}
+                              />
+                            </div>
+                          );
+                        })}
+                      </section>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= VIEW 4: COMPLETE LIBRARY (CLEAN COLLAPSIBLE ACCORDIONS!) ================= */}
+          {view === 'library' && (
+            <div className="split-view">
+              <div className="list-col" style={{ width: 325 }}>
+                <div className="list-col-head">
+                  <div className="global-search-box" style={{ width: '100%', marginBottom: 8 }}>
+                    <Search size={13} color="var(--ink-subtle)" />
+                    <input
+                      type="text"
+                      value={libraryFilter}
+                      onChange={(e) => setLibraryFilter(e.target.value)}
+                      placeholder="Filtrar MN, título o tema…"
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button className={`chip ${librarySort === 'axis' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('axis')}>Por Tema</button>
+                    <button className={`chip ${librarySort === 'canonical' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('canonical')}>1–152</button>
+                    <button className={`chip ${librarySort === 'place' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('place')}>Por Lugar</button>
+                  </div>
+                </div>
+
+                <div className="list-col-scroll">
+                  {librarySort === 'canonical' && filteredSuttas.map((s) => (
+                    <button
+                      key={s.num}
+                      className={`list-row ${s.num === activeSutta.num ? 'active' : ''}`}
+                      onClick={() => { setActiveSuttaNum(s.num); setAudioIndex(0); }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="badge-mn">MN {s.num}</span>
+                        <span style={{ fontWeight: 600, fontSize: 12.8 }}>{s.pali}</span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 2 }}>{s.es}</div>
+                    </button>
+                  ))}
+
+                  {/* Collapsible Axes Accordions */}
+                  {librarySort === 'axis' && axesData.map((ax) => {
+                    const inAx = ax.suttas.map((n) => suttasById[n]).filter((s) => s && filteredSuttas.includes(s));
+                    if (!inAx.length) return null;
+                    const isOpen = libraryFilter.trim().length > 0 || expandedAxisId === ax.id;
+                    return (
+                      <div key={ax.id} style={{ marginBottom: 6 }}>
+                        <button
+                          className={`accordion-head ${isOpen ? 'open' : ''}`}
+                          onClick={() => setExpandedAxisId(isOpen ? null : ax.id)}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink)', lineHeight: 1.25 }}>
+                              {ax.id}. {ax.title.split(':')[0]}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
+                              {ax.title.includes(':') ? ax.title.split(':')[1].trim().slice(0, 52) + '…' : ''}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                            <span className="badge-gold">{inAx.length}</span>
+                            {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          </div>
+                        </button>
+                        {isOpen && (
+                          <div style={{ paddingLeft: 6, borderLeft: '2px solid var(--border)', marginLeft: 8, marginBottom: 8 }}>
+                            {inAx.map((s) => (
+                              <button
+                                key={s.num}
+                                className={`list-row ${s.num === activeSutta.num ? 'active' : ''}`}
+                                onClick={() => { setActiveSuttaNum(s.num); setAudioIndex(0); }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span className="badge-mn">MN {s.num}</span>
+                                  <span style={{ fontWeight: 600, fontSize: 12.6 }}>{s.pali}</span>
+                                </div>
+                                <div style={{ fontSize: 11.3, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 1 }}>{s.es}</div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Collapsible Places Accordions (Clear city list -> click expands its suttas!) */}
+                  {librarySort === 'place' && placesData.map((pl) => {
+                    const inPl = pl.suttas.map((n) => suttasById[n]).filter((s) => s && filteredSuttas.includes(s));
+                    if (!inPl.length) return null;
+                    const isOpen = libraryFilter.trim().length > 0 || expandedPlaceId === pl.id;
+                    return (
+                      <div key={pl.id} style={{ marginBottom: 6 }}>
+                        <button
+                          className={`accordion-head ${isOpen ? 'open' : ''}`}
+                          onClick={() => setExpandedPlaceId(isOpen ? null : pl.id)}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontSize: 13.2, color: 'var(--ink)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                              <MapPin size={13} color="var(--accent)" />
+                              {pl.pali.split('(')[0].trim()}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
+                              Hoy: {pl.modern.split(',')[0]} · {pl.kingdom}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                            <span className="badge-mn">{inPl.length}</span>
+                            {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          </div>
+                        </button>
+                        {isOpen && (
+                          <div style={{ paddingLeft: 6, borderLeft: '2px solid var(--accent)', marginLeft: 8, marginBottom: 8 }}>
+                            <button
+                              className="btn"
+                              style={{ width: '100%', justifyContent: 'center', padding: '4px 8px', fontSize: 11.2, marginBottom: 6 }}
+                              onClick={() => openPlace(pl.id)}
+                            >
+                              <Compass size={12} /> Ver {pl.pali.split('(')[0].trim()} en el Atlas (Época / Actual)
+                            </button>
+                            {inPl.map((s) => (
+                              <button
+                                key={s.num}
+                                className={`list-row ${s.num === activeSutta.num ? 'active' : ''}`}
+                                onClick={() => { setActiveSuttaNum(s.num); setAudioIndex(0); }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span className="badge-mn">MN {s.num}</span>
+                                  <span style={{ fontWeight: 600, fontSize: 12.6 }}>{s.pali}</span>
+                                </div>
+                                <div style={{ fontSize: 11.2, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 1 }}>{s.es}</div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Sutta Full Text Reader with Inline Comment Pop-ups */}
+              <div className="content-scroll">
+                <div className="reader-wrap">
+                  <div className="sutta-hero">
+                    {suttaIllustration && (
+                      <img src={suttaIllustration.img} alt={suttaIllustration.title} className="sutta-banner-img" />
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="badge-mn">MN {activeSutta.num}</span>
+                        <span className="badge-gold">Eje {activeSutta.axis}: {axesById[activeSutta.axis]?.title.split(':')[0]}</span>
+                        <span className="badge-gold">Ed. orig. p. {activeSutta.bookPage}</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {placesById[activeSutta.place] && (
+                          <button className="btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => openPlace(activeSutta.place)}>
+                            <MapPin size={12} /> {placesById[activeSutta.place].pali.split('(')[0].trim()}
+                          </button>
+                        )}
+                        <button className="btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => setAudioOpen(true)}>
+                          <Volume2 size={12} /> Escuchar
+                        </button>
+                        <button
+                          className="btn btn-primary"
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          onClick={() => {
+                            const firstPara = activeSutta.blocks.find((b) => b.type === 'para');
+                            if (firstPara) inspectParagraph(activeSutta.num, firstPara);
+                          }}
+                        >
+                          <Sparkles size={12} /> Notas ({activeSutta.noteCount}) / Pāli
+                        </button>
+                      </div>
+                    </div>
+
+                    <h1>{activeSutta.num}. {activeSutta.pali}</h1>
+                    <div className="subtitle">{activeSutta.es}</div>
+                    {activeSutta.summary && (
+                      <div style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.54, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                        {activeSutta.summary}
+                      </div>
+                    )}
+                    {showInlineNotes && activeSutta.noteCount > 0 && (
+                      <div style={{ fontSize: 11.5, color: 'var(--gold)', marginTop: 8 }}>
+                        Tip de lectura: tocá cualquier numerito dorado <span className="inline-note-badge" style={{ pointerEvents: 'none', verticalAlign: 'middle' }}>1</span> para abrir el comentario exacto de Bhikkhu Bodhi / Buddhaghosa (MA) en pop-up, o tocá una palabra pāli subrayada para ver su glosario.
+                      </div>
+                    )}
+                  </div>
+
+                  {activeSutta.blocks.map((blk, i) => {
+                    if (blk.type === 'subhead') return <div key={i} className="sutta-subhead">{blk.text}</div>;
+                    const domId = `sutta-p-${activeSutta.num}-${blk.label}`;
+                    const isSpeaking = speakingItemId === domId;
+                    return (
+                      <div
+                        key={i}
+                        id={domId}
+                        className={`sutta-para ${isSpeaking ? 'speaking' : ''} ${inspectorSelection?.mn === activeSutta.num && inspectorSelection?.label === blk.label ? 'selected' : ''}`}
+                        style={{ fontSize: `${15.8 * fontScale}px` }}
+                        onClick={() => inspectParagraph(activeSutta.num, blk)}
+                      >
+                        <span className="inspect-hint">Inspector completo</span>
+                        <span className="pnum">{blk.label}.</span>
+                        <RichParagraphText
+                          text={blk.text}
+                          richText={blk.richText}
+                          mn={activeSutta.num}
+                          showInlineNotes={showInlineNotes}
+                          glossaryMap={glossaryMap}
+                          onClickNote={(mn, nNum, ev) => handleOpenNotePopup(mn, nNum, blk, ev)}
+                          onClickGlossary={handleOpenGlossaryPopup}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= VIEW 5: INTERACTIVE ATLAS ================= */}
+          {view === 'atlas' && (
+            <AtlasView
+              places={placesData}
+              suttasById={suttasById}
+              initialPlaceId={atlasPlaceId}
+              onOpenSutta={openSutta}
+              hasModernIllustration={true}
+            />
+          )}
+
+          {/* ================= VIEW 6: PAINTED ILLUSTRATIONS GALLERY ================= */}
+          {view === 'gallery' && (
+            <IllustrationsView onOpenSutta={openSutta} onOpenChapter={openChapter} />
+          )}
+
+          {/* ================= VIEW 7: GLOSSARY ================= */}
+          {view === 'glossary' && (
+            <GlossaryView glossary={glossaryData} onSearchTerm={triggerSearch} />
+          )}
+
+          {/* ================= RIGHT SCHOLARLY INSPECTOR ================= */}
+          {inspectorSelection && (
+            <PhraseInspector
+              selection={inspectorSelection}
+              notesBySutta={notesData}
+              glossary={glossaryData}
+              chapters={chaptersData}
+              paraChapters={paraChaptersData}
+              placesById={placesById}
+              onClose={() => setInspectorSelection(null)}
+              onOpenSutta={openSutta}
+              onOpenChapter={openChapter}
+              onOpenPlace={openPlace}
+              onSearchTerm={triggerSearch}
+            />
+          )}
+        </div>
+
+        {/* Bottom Audio Narration Dock */}
+        <AudioReaderBar
+          title={audioSession.title}
+          items={audioSession.items}
+          activeIndex={audioIndex}
+          onActiveIndexChange={handleAudioIndexChange}
+          isOpen={audioOpen && audioSession.items.length > 0}
+          onClose={() => setAudioOpen(false)}
+        />
+      </div>
+
+      {/* ================= FLOATING INLINE COMMENT / GLOSSARY POP-UP ================= */}
+      {popup && (
+        <>
+          <div className="comment-popup-backdrop" onClick={() => setPopup(null)} />
+          <div className="comment-popup" style={{ left: popup.x, top: popup.y }}>
+            {popup.kind === 'note' ? (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="badge-mn">MN {popup.mn} · Nota {popup.note.num}</span>
+                    {popup.note.sources.map((src) => (
+                      <span key={src} className="badge-gold" style={{ fontSize: 10 }}>{src}</span>
+                    ))}
+                  </div>
+                  <button className="btn btn-ghost" style={{ padding: 3 }} onClick={() => setPopup(null)}>
+                    <X size={15} />
+                  </button>
+                </div>
+                <div style={{ fontSize: 13.5, lineHeight: 1.6, color: 'var(--ink)', marginBottom: 12 }}>
+                  {popup.note.text}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                  <span style={{ fontSize: 11, color: 'var(--ink-subtle)' }}>Fuente: Ed. Bhikkhu Bodhi / MA</span>
+                  <button
+                    className="btn btn-primary"
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                    onClick={() => {
+                      if (popup.paraBlk) inspectParagraph(popup.mn, popup.paraBlk);
+                      setPopup(null);
+                    }}
+                  >
+                    <Sparkles size={12} /> Abrir Pāli + Sujato + Maestros
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span className="badge-mn">Glosario Pāli–Español</span>
+                  <button className="btn btn-ghost" style={{ padding: 3 }} onClick={() => setPopup(null)}>
+                    <X size={15} />
+                  </button>
+                </div>
+                <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>
+                  {popup.entry.term}
+                </div>
+                <div style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--ink)', marginBottom: 12 }}>
+                  {popup.entry.def}
+                </div>
+                <button
+                  className="btn btn-primary"
+                  style={{ width: '100%', justifyContent: 'center', fontSize: 12 }}
+                  onClick={() => triggerSearch(popup.entry.term)}
+                >
+                  <Search size={12} /> Buscar «{popup.entry.term}» con Guía Inteligente
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

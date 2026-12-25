@@ -3,7 +3,7 @@ import {
   Home, Search, Layers, BookOpen, MapPin, Image as ImageIcon, BookA,
   Moon, Sun, Sparkles, ArrowRight, Filter, Compass, Volume2,
   ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle, Bookmark,
-  Highlighter, StickyNote
+  Highlighter, StickyNote, Info
 } from 'lucide-react';
 
 import bundledSuttas from './data/suttas.json';
@@ -38,6 +38,8 @@ import SplashScreen from './components/SplashScreen';
 import UpdateModal from './components/UpdateModal';
 import WhatsNewModal from './components/WhatsNewModal';
 import StudyCloudView from './components/StudyCloudView';
+import InfoGuideView from './components/InfoGuideView';
+import HomeHubView from './components/HomeHubView';
 import {
   subscribeAuth,
   subscribeFavorites,
@@ -159,8 +161,11 @@ export default function App() {
   const [personalNotes, setPersonalNotes] = useState(() => {
     try { return JSON.parse(localStorage.getItem('mn_local_notes') || '[]'); } catch { return []; }
   });
+  const [recentHistory, setRecentHistory] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('mn_recent_history') || '[]'); } catch { return []; }
+  });
   const [updaterInfo, setUpdaterInfo] = useState({
-    appVersion: '2.6.0-beta.3',
+    appVersion: '2.6.0-beta.4',
     contentVersion: '2026.12.25.2',
     contentSource: 'bundled',
     customManifestUrl: ''
@@ -831,6 +836,23 @@ export default function App() {
     return counts;
   }, [highlights, personalNotes, favorites]);
 
+  const recordRecentItem = (entry) => {
+    setRecentHistory((prev) => {
+      const filtered = prev.filter((x) => !(x.kind === entry.kind && x.mn === entry.mn && x.chapterNum === entry.chapterNum));
+      const next = [{ ...entry, timestamp: Date.now() }, ...filtered].slice(0, 10);
+      try { localStorage.setItem('mn_recent_history', JSON.stringify(next)); } catch (_) {}
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (view === 'library' && activeSutta) {
+      recordRecentItem({ kind: 'sutta', mn: activeSutta.num, title: activeSutta.pali, subtitle: activeSutta.es });
+    } else if (view === 'chapters' && activeChapter) {
+      recordRecentItem({ kind: 'chapter', chapterNum: activeChapter.num, title: activeChapter.shortTitle || activeChapter.title, subtitle: activeChapter.subtitle });
+    }
+  }, [view, activeSuttaNum, activeChapterNum]);
+
   // Actions
   const openSutta = (mnNum, targetLabel = null, targetLang = null) => {
     setPopup(null);
@@ -845,6 +867,12 @@ export default function App() {
     if (s) {
       setExpandedPlaceId(s.place);
       setExpandedAxisId(s.axis);
+      recordRecentItem({
+        kind: 'sutta',
+        mn: s.num,
+        title: s.pali,
+        subtitle: s.es
+      });
     }
     setView('library');
     if (targetLabel) {
@@ -876,6 +904,15 @@ export default function App() {
     setHighlightPopup(null);
     setActiveChapterNum(chNum);
     setAudioIndex(0);
+    const ch = chaptersData.find((c) => c.num === chNum);
+    if (ch) {
+      recordRecentItem({
+        kind: 'chapter',
+        chapterNum: ch.num,
+        title: ch.shortTitle || ch.title,
+        subtitle: ch.subtitle
+      });
+    }
     setView('chapters');
   };
 
@@ -1100,6 +1137,10 @@ export default function App() {
             <Bookmark size={16} /> {t(lang, 'navStudy')}
             <span className="nav-badge">{highlights.length + favorites.length + personalNotes.length}</span>
           </button>
+          <button className={`nav-item ${view === 'info' ? 'active' : ''}`} onClick={() => setView('info')}>
+            <Info size={16} /> {t(lang, 'navInfo')}
+            <span className="nav-badge">i</span>
+          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -1144,6 +1185,16 @@ export default function App() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {/* Quick Info / Usage Guide (i) button */}
+            <button
+              className={`btn ${view === 'info' ? 'btn-primary' : ''}`}
+              style={{ padding: '4px 8px', fontSize: 11.5 }}
+              onClick={() => setView(view === 'info' ? 'home' : 'info')}
+              title={lang === 'en' ? 'How each section works & sources (i)' : 'Información y guía de uso de cada sección (i)'}
+            >
+              <Info size={13} />
+            </button>
+
             {/* Bilingual ES / EN Language Switcher */}
             <div className="lang-switch" title="Cambiar idioma / Switch language">
               <button className={lang === 'es' ? 'active' : ''} onClick={() => switchAppLanguage('es')}>ES</button>
@@ -1250,72 +1301,25 @@ export default function App() {
         )}
 
         <div className="workspace-body">
-          {/* ================= VIEW 1: HOME ================= */}
+          {/* ================= VIEW 1: HOME (INFORMATION & DISCOVERY HUB) ================= */}
           {view === 'home' && (
-            <div className="content-scroll">
-              <div style={{ maxWidth: 1080, margin: '0 auto' }}>
-                <div className="sutta-hero" style={{ display: 'grid', gridTemplateColumns: '1.32fr 1fr', gap: 24, alignItems: 'center' }}>
-                  <div>
-                    <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase', color: 'var(--gold)' }}>
-                      {t(lang, 'heroKicker')}
-                    </div>
-                    <h1 style={{ fontSize: 32, margin: '8px 0 8px' }}>
-                      {t(lang, 'heroTitle')}
-                    </h1>
-                    <p style={{ fontSize: 14.2, color: 'var(--ink-muted)', lineHeight: 1.6, margin: '0 0 16px' }}>
-                      {t(lang, 'heroBody')}
-                    </p>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button className="btn btn-primary" onClick={() => setView('search')}>
-                        <Sparkles size={14} /> {t(lang, 'btnGuidedSearch')}
-                      </button>
-                      <button className="btn" onClick={() => setView('chapters')}>
-                        <Layers size={14} /> {t(lang, 'btnTopics')}
-                      </button>
-                      <button className="btn" onClick={() => setView('atlas')}>
-                        <Compass size={14} /> {t(lang, 'btnAtlas')}
-                      </button>
-                    </div>
-                  </div>
-                  <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)', boxShadow: 'var(--shadow-md)', cursor: 'pointer' }} onClick={() => setView('gallery')}>
-                    <img src="./illustrations/ill_raft_mn22.jpg" alt="El símil de la balsa" style={{ width: '100%', display: 'block', aspectRatio: '16/10', objectFit: 'cover' }} />
-                  </div>
-                </div>
-
-                <div className="card" style={{ marginBottom: 20 }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginBottom: 10 }}>
-                    <Sparkles size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
-                    {t(lang, 'quickExploreTitle')}
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                    {(lang === 'en' ? QUICK_TOPICS_EN : QUICK_TOPICS).map((topic) => (
-                      <button key={topic} className="chip" onClick={() => triggerSearch(topic)}>
-                        <Search size={11} /> {topic}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                  <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 21, margin: 0 }}>{t(lang, 'similesTitle')}</h2>
-                  <button className="btn btn-ghost" onClick={() => setView('gallery')}>{t(lang, 'viewAll12')} <ArrowRight size={14} /></button>
-                </div>
-                <div className="grid-3" style={{ marginBottom: 24 }}>
-                  {[22, 121, 28].map((mn) => {
-                    const item = SUTTA_ILLUSTRATIONS[mn];
-                    return (
-                      <div key={mn} className="ill-card" style={{ cursor: 'pointer' }} onClick={() => openSutta(mn)}>
-                        <img src={item.img} alt={item.title} className="ill-media" />
-                        <div style={{ padding: '11px 13px' }}>
-                          <span className="badge-mn">MN {mn}</span>
-                          <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: 14.5, marginTop: 5 }}>{item.title}</div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            <HomeHubView
+              lang={lang}
+              recentHistory={recentHistory}
+              highlights={highlights}
+              favorites={favorites}
+              personalNotes={personalNotes}
+              suttasById={suttasById}
+              chaptersData={chaptersData}
+              placesById={placesById}
+              glossaryData={glossaryData}
+              quickTopics={lang === 'en' ? QUICK_TOPICS_EN : QUICK_TOPICS}
+              onNavigate={setView}
+              onOpenSutta={openSutta}
+              onOpenChapter={openChapter}
+              onOpenPlace={openPlace}
+              onTriggerSearch={triggerSearch}
+            />
           )}
 
           {/* ================= VIEW 2: HYPER-INTELLIGENT GUIDED SEARCH ================= */}
@@ -2330,6 +2334,22 @@ export default function App() {
               onDeletePersonalNote={handleDeletePersonalNote}
               onUpdateHighlight={handleUpdateHighlight}
               onDeleteHighlight={handleDeleteHighlight}
+            />
+          )}
+
+          {/* ================= VIEW 9: INFO & USAGE GUIDE (i) ================= */}
+          {view === 'info' && (
+            <InfoGuideView
+              lang={lang}
+              appVersion={updaterInfo.appVersion}
+              datasetCounts={datasetCounts}
+              onNavigate={setView}
+              onTrySearch={triggerSearch}
+              onOpenWhatsNew={() => {
+                setWhatsNewContentSummary(null);
+                setWhatsNewOpen(true);
+              }}
+              onOpenUpdates={() => setUpdateModalOpen(true)}
             />
           )}
 

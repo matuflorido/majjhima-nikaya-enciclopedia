@@ -371,6 +371,11 @@ const BUDDHA_TOUR = [
 ];
 
 const FREE_TILE_LAYERS = {
+  natgeo: {
+    label: 'NatGeo HD',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{z}/{y}/{x}',
+    attr: '&copy; National Geographic, Esri'
+  },
   voyager: {
     label: 'Calles (CARTO)',
     url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
@@ -387,6 +392,23 @@ const FREE_TILE_LAYERS = {
     attr: '&copy; OpenStreetMap &copy; OpenTopoMap'
   }
 };
+
+const ANCIENT_RELIEF_TILE = {
+  url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Shaded_Relief/MapServer/tile/{z}/{y}/{x}',
+  attr: '&copy; Esri World Shaded Relief · Capas históricas Majjhima Nikāya'
+};
+
+// Real GPS coordinates for Ancient Kingdom watermarks on the HD Historical Relief map
+const ANCIENT_KINGDOM_GEO = [
+  { name: 'KURU', lat: 29.15, lon: 77.2 },
+  { name: 'KOSALA', lat: 27.45, lon: 81.45 },
+  { name: 'SAKYA', lat: 27.82, lon: 83.45 },
+  { name: 'VAJJĪ', lat: 26.42, lon: 85.45 },
+  { name: 'MAGADHA', lat: 24.55, lon: 85.65 },
+  { name: 'AṄGA', lat: 25.45, lon: 87.35 },
+  { name: 'KĀSI', lat: 25.55, lon: 82.85 },
+  { name: 'HIMALAYA', lat: 28.55, lon: 84.3 }
+];
 
 function haversineKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
@@ -423,8 +445,8 @@ function computeWalkStats(pA, pB) {
 }
 
 export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSutta, hasModernIllustration }) {
-  const [mode, setMode] = useState('ancient'); // 'ancient' | 'modern_art' | 'satellite'
-  const [tileKey, setTileKey] = useState('voyager');
+  const [mode, setMode] = useState('ancient_hd'); // 'ancient_hd' | 'satellite' | 'ancient'
+  const [tileKey, setTileKey] = useState('natgeo');
   const [selectedId, setSelectedId] = useState(initialPlaceId || 'savatthi');
   const [selectedStop, setSelectedStop] = useState(null);
   const [detailTab, setDetailTab] = useState('history'); // 'history' | 'monasteries' | 'routes' | 'suttas'
@@ -444,17 +466,19 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
   const [walkFromId, setWalkFromId] = useState('savatthi');
   const [walkToId, setWalkToId] = useState('rajagaha');
 
-  // Zoom & Pan state
+  // Zoom & Pan state (for 100% offline painted illustration mode)
   const [zoom, setZoom] = useState(1.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
   const stageRef = useRef(null);
 
-  // Leaflet refs
+  // Persistent Leaflet refs (no flicker on city selection!)
   const mapDivRef = useRef(null);
   const leafletRef = useRef(null);
-  const markersRef = useRef({});
+  const tileLayerRef = useRef(null);
+  const overlayGroupRef = useRef(null);
+  const isLeafletMode = mode === 'ancient_hd' || mode === 'satellite';
 
   const placesById = useMemo(() => {
     const m = {};
@@ -485,7 +509,11 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
   const focusPlaceOnCanvas = (pid, targetZoom = 1.65) => {
     const pl = placesById[pid];
     if (!pl) return;
-    const z = Math.max(1.0, Math.min(3.6, targetZoom));
+    if (isLeafletMode && leafletRef.current) {
+      leafletRef.current.flyTo([pl.lat, pl.lon], Math.max(leafletRef.current.getZoom(), 7), { duration: 0.65 });
+      return;
+    }
+    const z = Math.max(1.0, Math.min(2.6, targetZoom));
     setZoom(z);
     setPan(clampPan(50 - pl.mapX, 50 - pl.mapY, z));
   };
@@ -565,16 +593,16 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
   const handleSelectPlace = (pid, autoZoom = false) => {
     setSelectedStop(null);
     setSelectedId(pid);
-    if (autoZoom && mode !== 'satellite') {
+    if (autoZoom) {
       focusPlaceOnCanvas(pid, Math.max(zoom, 1.55));
     }
   };
 
   const handleWheel = (e) => {
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.25 : -0.25;
+    const delta = e.deltaY < 0 ? 0.2 : -0.2;
     setZoom((prev) => {
-      const next = Math.max(1.0, Math.min(3.8, +(prev + delta).toFixed(2)));
+      const next = Math.max(1.0, Math.min(2.6, +(prev + delta).toFixed(2)));
       setPan((p) => clampPan(p.x, p.y, next));
       return next;
     });
@@ -607,84 +635,182 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
     const pid = BUDDHA_TOUR[wrapped].placeId;
     setSelectedStop(null);
     setSelectedId(pid);
-    if (mode !== 'satellite') focusPlaceOnCanvas(pid, 1.75);
+    focusPlaceOnCanvas(pid, 1.75);
   };
 
-  // Leaflet live GPS map
+  // 1. Initialize persistent Leaflet map instance once when entering HD Relief or GPS mode
   useEffect(() => {
-    if (mode !== 'satellite' || !mapDivRef.current) return;
+    if (!isLeafletMode || !mapDivRef.current) return;
+    const map = L.map(mapDivRef.current, {
+      center: [26.35, 82.6],
+      zoom: 6,
+      minZoom: 5,
+      maxZoom: 13,
+      scrollWheelZoom: true
+    });
+    leafletRef.current = map;
+    overlayGroupRef.current = L.layerGroup().addTo(map);
+    setTimeout(() => map.invalidateSize(), 120);
 
-    const map = L.map(mapDivRef.current, { center: [26.2, 82.8], zoom: 6, scrollWheelZoom: true });
-    const tileCfg = FREE_TILE_LAYERS[tileKey] || FREE_TILE_LAYERS.voyager;
-    L.tileLayer(tileCfg.url, { attribution: tileCfg.attr, maxZoom: 17 }).addTo(map);
+    return () => {
+      map.remove();
+      leafletRef.current = null;
+      tileLayerRef.current = null;
+      overlayGroupRef.current = null;
+    };
+  }, [isLeafletMode]);
 
-    const overlay = L.layerGroup().addTo(map);
+  // 2. Swap HD Tile Layer cleanly without resetting zoom/pan
+  useEffect(() => {
+    const map = leafletRef.current;
+    if (!isLeafletMode || !map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+    const cfg = mode === 'ancient_hd'
+      ? ANCIENT_RELIEF_TILE
+      : (FREE_TILE_LAYERS[tileKey] || FREE_TILE_LAYERS.natgeo);
+    tileLayerRef.current = L.tileLayer(cfg.url, { attribution: cfg.attr, maxZoom: 13 }).addTo(map);
+  }, [isLeafletMode, mode, tileKey]);
 
+  // 3. Re-invalidate map size smoothly when toggling Expand Map
+  useEffect(() => {
+    if (isLeafletMode && leafletRef.current) {
+      setTimeout(() => leafletRef.current?.invalidateSize(), 120);
+    }
+  }, [mapExpanded, isLeafletMode]);
+
+  // 4. Redraw crisp, 100% proportional vector routes, kingdom watermarks, rest stops & 17 city markers
+  useEffect(() => {
+    const map = leafletRef.current;
+    const overlay = overlayGroupRef.current;
+    if (!isLeafletMode || !map || !overlay) return;
+    overlay.clearLayers();
+
+    // Ancient kingdom watermarks in Historical Relief HD mode
+    if (mode === 'ancient_hd') {
+      ANCIENT_KINGDOM_GEO.forEach((k) => {
+        L.marker([k.lat, k.lon], {
+          interactive: false,
+          icon: L.divIcon({
+            className: 'leaflet-kingdom-label',
+            html: `<span>${k.name}</span>`,
+            iconSize: [120, 20],
+            iconAnchor: [60, 10]
+          })
+        }).addTo(overlay);
+      });
+    }
+
+    // All 20 interconnected historical routes (true screen-pixel proportional strokes!)
     visibleRoutes.forEach((rt) => {
       const nodes = getRouteNodes(rt);
       if (nodes.length < 2) return;
       const style = CORRIDOR_STYLES[rt.corridor] || CORRIDOR_STYLES.trade;
-      const isLinked = rt.from === selectedId || rt.to === selectedId;
+      const isLinked = !selectedStop && (rt.from === selectedId || rt.to === selectedId);
       const line = L.polyline(
         nodes.map((n) => [n.lat, n.lon]),
         {
           color: isLinked ? style.activeColor : style.color,
-          weight: isLinked ? 4.2 : 2.3,
+          weight: isLinked ? 3.2 : 1.8,
           dashArray: style.dashLeaflet,
-          opacity: isLinked ? 0.96 : 0.52
+          opacity: isLinked ? 0.96 : 0.48,
+          lineCap: 'round',
+          lineJoin: 'round'
         }
       ).addTo(overlay);
       line.bindTooltip(
         `<strong>${rt.name}</strong><br/>${style.label}<br/>~${rt.km} km · ${rt.days}<br/><em>${rt.goods}</em>`,
         { sticky: true }
       );
+
+      // Compact midpoint distance pill on routes directly connected to the selected city
+      if (isLinked && !walkOpen) {
+        const a = nodes[0];
+        const b = nodes[nodes.length - 1];
+        L.marker([(a.lat + b.lat) / 2, (a.lon + b.lon) / 2], {
+          interactive: false,
+          icon: L.divIcon({
+            className: 'leaflet-dist-pill',
+            html: `<span style="background:${style.activeColor}">${rt.km} km · ${rt.days.split('·')[0].trim()}</span>`,
+            iconSize: [110, 18],
+            iconAnchor: [55, 9]
+          })
+        }).addTo(overlay);
+      }
     });
 
+    // Guided Tour polyline
+    if (tourActive) {
+      const tourLatLngs = BUDDHA_TOUR.map((s) => placesById[s.placeId]).filter(Boolean).map((p) => [p.lat, p.lon]);
+      if (tourLatLngs.length > 1) {
+        L.polyline(tourLatLngs, { color: '#1C4E3C', weight: 3, dashArray: '6 5', opacity: 0.9 }).addTo(overlay);
+      }
+    }
+
+    // Custom Walk A -> B line
     if (walkOpen && customWalkPoints.length >= 2 && customWalk) {
       const wLine = L.polyline(
         customWalkPoints.map((n) => [n.lat, n.lon]),
-        { color: '#143B2D', weight: 5, opacity: 0.95 }
+        { color: '#143B2D', weight: 4, opacity: 0.95 }
       ).addTo(overlay);
       wLine.bindTooltip(`<strong>Caminata calculada:</strong> ~${customWalk.roadKm} km · ${customWalk.daysLabel}`, { sticky: true });
     }
 
+    // Intermediate Rest Stops
     if (showRestStops) {
       REST_STOPS.forEach((st) => {
+        const isSel = selectedStop?.id === st.id;
         const mk = L.circleMarker([st.lat, st.lon], {
-          radius: 5.5, color: '#FFFFFF', weight: 1.8, fillColor: '#2B6E8C', fillOpacity: 0.95
+          radius: isSel ? 7 : 5,
+          color: '#FFFFFF',
+          weight: 1.8,
+          fillColor: isSel ? '#1C4E3C' : '#2B6E8C',
+          fillOpacity: 0.95
         }).addTo(overlay);
         mk.bindTooltip(`<strong>⛺ Parada: ${st.name}</strong><br/>Hoy: ${st.modern}`, { direction: 'top' });
-        mk.on('click', () => setSelectedStop(st));
+        mk.on('click', () => { setSelectedStop(st); setMapExpanded(false); });
       });
     }
 
+    // 17 Historical Sutta Sites with crisp labels
     places.forEach((pl) => {
-      const isAct = pl.id === selectedId;
+      const isAct = !selectedStop && pl.id === selectedId;
       const isMetro = pl.tier === 'metropolis';
+      const isDirectNeighbor = directConnections.some((d) => d.otherId === pl.id);
+      const tourIdx = tourActive ? BUDDHA_TOUR.findIndex((t) => t.placeId === pl.id) : -1;
+      const showLbl = isAct || isDirectNeighbor || showAllLabels || MAJOR_PLACE_IDS.has(pl.id) || tourIdx >= 0;
+
       const marker = L.circleMarker([pl.lat, pl.lon], {
-        radius: isAct ? 11 : (isMetro ? 8.5 : 6.5),
+        radius: isAct ? 9.5 : (isMetro ? 7.5 : 5.8),
         color: '#FFFFFF',
-        weight: isAct ? 2.8 : 2,
+        weight: isAct ? 2.6 : 1.8,
         fillColor: isAct ? '#1C4E3C' : (isMetro ? '#A85E18' : '#7D5A38'),
-        fillOpacity: 0.95
-      }).addTo(map);
-      marker.bindTooltip(
-        `<strong>${pl.pali}</strong><br/>${pl.categoryLabel || pl.kingdom}<br/>Hoy: ${pl.modern} (${pl.suttas.length} suttas)`,
-        { direction: 'top', offset: [0, -8] }
-      );
-      marker.on('click', () => { setSelectedStop(null); setSelectedId(pl.id); });
-      markersRef.current[pl.id] = marker;
+        fillOpacity: 0.96
+      }).addTo(overlay);
+
+      const cleanShort = pl.pali.split('(')[0].split(' y ')[0].trim();
+      const modernShort = pl.modern.split(',')[0].split('(')[0].trim();
+      if (showLbl) {
+        marker.bindTooltip(
+          `${tourIdx >= 0 ? `${tourIdx + 1}. ` : ''}${mode === 'satellite' ? `${cleanShort} (${modernShort})` : cleanShort} · ${pl.suttas.length}`,
+          {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -8],
+            className: isAct ? 'leaflet-city-label active' : 'leaflet-city-label'
+          }
+        );
+      } else {
+        marker.bindTooltip(
+          `<strong>${pl.pali}</strong><br/>${pl.categoryLabel || pl.kingdom}<br/>Hoy: ${pl.modern} (${pl.suttas.length} suttas)`,
+          { direction: 'top', offset: [0, -8] }
+        );
+      }
+      marker.on('click', () => { setSelectedStop(null); setSelectedId(pl.id); setMapExpanded(false); });
     });
-
-    leafletRef.current = map;
-    setTimeout(() => map.invalidateSize(), 120);
-
-    return () => {
-      map.remove();
-      leafletRef.current = null;
-      markersRef.current = {};
-    };
-  }, [mode, tileKey, visibleRoutes, showRestStops, walkOpen, walkFromId, walkToId, selectedId, mapExpanded]);
+  }, [isLeafletMode, mode, visibleRoutes, showRestStops, showAllLabels, walkOpen, walkFromId, walkToId, selectedId, selectedStop, tourActive, directConnections]);
 
   const tourCoords = BUDDHA_TOUR.map((step) => {
     const p = placesById[step.placeId];
@@ -709,14 +835,14 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
       {/* Compact Single-Row Control Ribbon */}
       <div className="atlas-topbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <button className={`btn ${mode === 'ancient' ? 'btn-primary' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setMode('ancient')}>
-            <Compass size={13} /> Época del Buda
-          </button>
-          <button className={`btn ${mode === 'modern_art' ? 'btn-primary' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setMode('modern_art')}>
-            <Layers size={13} /> Mapa Actual
+          <button className={`btn ${mode === 'ancient_hd' ? 'btn-primary' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setMode('ancient_hd')}>
+            <Compass size={13} /> Época del Buda (HD)
           </button>
           <button className={`btn ${mode === 'satellite' ? 'btn-primary' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setMode('satellite')}>
-            <Globe size={13} /> Mapa GPS ($0)
+            <Globe size={13} /> Mapa Actual (GPS HD)
+          </button>
+          <button className={`btn ${mode === 'ancient' ? 'btn-primary' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setMode('ancient')}>
+            <Layers size={13} /> Lámina Offline
           </button>
 
           <span style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 4px' }} />
@@ -844,10 +970,10 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
       <div className="atlas-main-split">
         {/* LEFT: HUGE INTERACTIVE MAP CANVAS */}
         <div className="atlas-map-column">
-          {mode !== 'satellite' ? (
+          {!isLeafletMode ? (
             <div
               ref={stageRef}
-              className="atlas-stage-large"
+              className="atlas-stage-large atlas-offline-stage"
               style={{ cursor: dragging ? 'grabbing' : (zoom > 1 ? 'grab' : 'default') }}
               onWheel={handleWheel}
               onMouseDown={handleMouseDown}
@@ -857,10 +983,10 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
             >
               {/* Floating Zoom & Label Toolbar */}
               <div className="map-toolbar">
-                <button className="btn" style={{ padding: '4px 7px' }} onClick={() => setZoom((z) => Math.min(3.8, +(z + 0.35).toFixed(2)))} title="Acercar">
+                <button className="btn" style={{ padding: '4px 7px' }} onClick={() => setZoom((z) => Math.min(2.6, +(z + 0.3).toFixed(2)))} title="Acercar">
                   <ZoomIn size={14} />
                 </button>
-                <button className="btn" style={{ padding: '4px 7px' }} onClick={() => setZoom((z) => { const n = Math.max(1.0, +(z - 0.35).toFixed(2)); setPan((p) => clampPan(p.x, p.y, n)); return n; })} title="Alejar">
+                <button className="btn" style={{ padding: '4px 7px' }} onClick={() => setZoom((z) => { const n = Math.max(1.0, +(z - 0.3).toFixed(2)); setPan((p) => clampPan(p.x, p.y, n)); return n; })} title="Alejar">
                   <ZoomOut size={14} />
                 </button>
                 <button className="btn" style={{ padding: '4px 8px', fontSize: 11 }} onClick={resetView} title="Restablecer vista">
@@ -871,12 +997,10 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
                 </button>
               </div>
 
-              {/* Transformable Inner Canvas */}
+              {/* Transformable Inner Canvas locked to exact 16:9 aspect ratio so lines & coordinates NEVER distort! */}
               <div
+                className="atlas-aspect-canvas"
                 style={{
-                  width: '100%',
-                  height: '100%',
-                  position: 'relative',
                   transform: `scale(${zoom}) translate(${pan.x}%, ${pan.y}%)`,
                   transformOrigin: 'center center',
                   transition: dragging ? 'none' : 'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1)'
@@ -884,19 +1008,8 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
               >
                 <img src={bgImage} alt="Atlas histórico de Majjhimadesa" draggable={false} />
 
-                {/* SVG Route Network Layer */}
-                <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
-                  {mode === 'modern_art' && (
-                    <path
-                      d="M 28 18 Q 39 27 48 31 Q 58 34 72 37 Q 81 36 88 33"
-                      fill="none"
-                      stroke="#B83B2A"
-                      strokeWidth="0.45"
-                      strokeDasharray="1.4 0.9"
-                      opacity="0.82"
-                    />
-                  )}
-
+                {/* SVG Route Network Layer: exact 16:9 viewBox (1600x900) + non-scaling-stroke = 100% proportional lines at ANY zoom! */}
+                <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
                   {/* All 20 interconnected historical segments */}
                   {visibleRoutes.map((rt) => {
                     const pts = getRouteNodes(rt);
@@ -906,12 +1019,13 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
                     return (
                       <polyline
                         key={rt.id}
-                        points={pts.map((p) => `${p.x},${p.y}`).join(' ')}
+                        points={pts.map((p) => `${(p.x * 16).toFixed(1)},${(p.y * 9).toFixed(1)}`).join(' ')}
                         fill="none"
                         stroke={isLinked ? style.activeColor : style.color}
-                        strokeWidth={isLinked ? '0.78' : '0.38'}
-                        strokeDasharray={style.dashSvg || undefined}
-                        opacity={isLinked ? 0.96 : 0.44}
+                        strokeWidth={isLinked ? 2.8 : 1.5}
+                        vectorEffect="non-scaling-stroke"
+                        strokeDasharray={style.dashLeaflet || undefined}
+                        opacity={isLinked ? 0.96 : 0.48}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
@@ -921,10 +1035,11 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
                   {/* Highlighted Custom Walk A -> B */}
                   {walkOpen && customWalkPoints.length >= 2 && (
                     <polyline
-                      points={customWalkPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                      points={customWalkPoints.map((p) => `${(p.x * 16).toFixed(1)},${(p.y * 9).toFixed(1)}`).join(' ')}
                       fill="none"
                       stroke="#143B2D"
-                      strokeWidth="0.95"
+                      strokeWidth={3.5}
+                      vectorEffect="non-scaling-stroke"
                       opacity="0.96"
                     />
                   )}
@@ -932,11 +1047,12 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
                   {/* Guided Tour Path */}
                   {tourActive && tourCoords.length > 1 && (
                     <polyline
-                      points={tourCoords.map((c) => `${c.x},${c.y}`).join(' ')}
+                      points={tourCoords.map((c) => `${(c.x * 16).toFixed(1)},${(c.y * 9).toFixed(1)}`).join(' ')}
                       fill="none"
                       stroke="#1C4E3C"
-                      strokeWidth="0.7"
-                      strokeDasharray="1.3 0.7"
+                      strokeWidth={2.5}
+                      vectorEffect="non-scaling-stroke"
+                      strokeDasharray="6 4"
                       opacity="0.92"
                     />
                   )}
@@ -1125,14 +1241,40 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
             </div>
           ) : (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}>
-              <div style={{ position: 'absolute', top: 10, right: 12, zIndex: 500, display: 'flex', gap: 5, background: 'rgba(255,253,248,0.92)', padding: '5px 8px', borderRadius: 8, border: '1px solid var(--border)' }}>
-                {Object.entries(FREE_TILE_LAYERS).map(([k, cfg]) => (
+              <div style={{ position: 'absolute', top: 10, right: 12, zIndex: 500, display: 'flex', gap: 5, alignItems: 'center', background: 'rgba(255,253,248,0.93)', padding: '5px 8px', borderRadius: 9, border: '1px solid var(--border)', boxShadow: '0 2px 10px rgba(0,0,0,0.14)' }}>
+                {mode === 'satellite' && Object.entries(FREE_TILE_LAYERS).map(([k, cfg]) => (
                   <button key={k} className={`chip ${tileKey === k ? 'active' : ''}`} style={{ fontSize: 11 }} onClick={() => setTileKey(k)}>
                     {cfg.label}
                   </button>
                 ))}
+                <button
+                  className={`chip ${showAllLabels ? 'active' : ''}`}
+                  style={{ fontSize: 11 }}
+                  onClick={() => setShowAllLabels((s) => !s)}
+                >
+                  {showAllLabels ? <EyeOff size={11} /> : <Eye size={11} />} Todos los nombres
+                </button>
+                <button
+                  className="chip"
+                  style={{ fontSize: 11 }}
+                  onClick={() => leafletRef.current?.setView([26.35, 82.6], 6, { animate: true })}
+                  title="Restablecer encuadre completo"
+                >
+                  <RotateCcw size={11} /> Centrar
+                </button>
               </div>
-              <div ref={mapDivRef} className="leaflet-container atlas-leaflet-fill" />
+              <div
+                ref={mapDivRef}
+                className={`leaflet-container atlas-leaflet-fill ${mode === 'ancient_hd' ? 'atlas-ancient-relief' : ''}`}
+              />
+              {/* Floating Legend Bottom-Left on HD Maps too */}
+              <div className="atlas-legend" style={{ zIndex: 500 }}>
+                <span><strong style={{ color: '#A85E18' }}>●</strong> Gran Metrópoli</span>
+                <span><strong style={{ color: '#A85E18' }}>━━</strong> Comercial (Uttarāpatha)</span>
+                <span><strong style={{ color: '#1D6D8C' }}>┄┄</strong> Fluvial (Ganges)</span>
+                <span><strong style={{ color: '#1E6146' }}>····</strong> Monástica</span>
+                <span>⛺ Descanso</span>
+              </div>
             </div>
           )}
 

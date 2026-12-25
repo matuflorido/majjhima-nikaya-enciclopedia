@@ -2,6 +2,54 @@
 
 export const CHANGELOG = [
   {
+    version: '2.6.0-beta.4',
+    date: '2026-12-25',
+    headlineEs: 'Atlas en Relieve HD, Centro de Inicio Renovado, Guía (i) y Tu Libro Propio',
+    headlineEn: 'HD Relief Atlas, Redesigned Home Hub, Info Guide (i) & Personal Annotated Book',
+    items: [
+      {
+        icon: 'map',
+        titleEs: 'Atlas Histórico en Relieve HD con líneas 100% proporcionales',
+        titleEn: 'HD Relief Historical Atlas with Crisp Proportional Routes',
+        descEs: 'Nuevo mapa «Época del Buda (HD)» nítido a cualquier zoom con relieve real del Himalaya y el Ganges, rutas vectoriales proporcionales, más nueva lámina ilustrada grabada sin distorsión para modo offline.',
+        descEn: 'New razor-sharp «Buddha’s Era (HD)» relief map with proportional vector routes at every zoom level, plus an upgraded copperplate offline map.',
+        actionLabelEs: 'Explorar Atlas HD',
+        actionLabelEn: 'Explore HD Atlas',
+        action: { type: 'view', view: 'atlas' }
+      },
+      {
+        icon: 'sparkles',
+        titleEs: 'Inicio renovado como Centro de Información y Lectura Reciente',
+        titleEn: 'Redesigned Home Hub with Recent Reading & Illustrated Spotlight',
+        descEs: 'Reúne un recorrido sugerido para empezar, el Sutta Ilustrado del Día, galería de obras pintadas, un vistazo a Temas/Atlas/Glosario y tu bloque dinámico «Continuar donde dejaste» con tus últimos suttas y subrayados.',
+        descEn: 'Features a starter path, Illustrated Sutta of the Day, artwork gallery, Topics/Atlas/Glossary snapshots, and a dynamic «Continue Reading» strip.',
+        actionLabelEs: 'Ver Inicio',
+        actionLabelEn: 'Go to Home',
+        action: { type: 'view', view: 'home' }
+      },
+      {
+        icon: 'masters',
+        titleEs: 'Nueva sección «Información y Guía (i)»',
+        titleEn: 'New «Info & Usage Guide (i)» Section',
+        descEs: 'Explica paso a paso cómo funciona cada sección, cómo aprovechar el buscador guiado, cómo usar subrayados/notas y de dónde proviene cada traducción y cálculo.',
+        descEn: 'Clear guide explaining every section, smart search tips, personal book tools, and the exact canonical sources behind every text.',
+        actionLabelEs: 'Abrir Guía (i)',
+        actionLabelEn: 'Open Guide (i)',
+        action: { type: 'view', view: 'info' }
+      },
+      {
+        icon: 'highlighter',
+        titleEs: 'Tu Libro Propio (Subrayado en 4 colores + Notas al margen) y Bilingüe ES/EN',
+        titleEn: 'Personal Book (4-Color Highlights + Margin Notes) & Authentic ES/EN Bilingual',
+        descEs: 'Subrayá palabras o frases, dejá notas pegadas al párrafo, marcá pasajes, exportá tu cuaderno (.md), leé los 152 suttas y 19 temas en Español o Inglés auténtico (Bhikkhu Sujato) y consultá el Diccionario Pāli en vivo.',
+        descEn: 'Highlight phrases in 4 colors, write margin notes, export your notebook (.md), read all 152 suttas & 19 topics in Spanish or Bhikkhu Sujato English, and query the live Pāli Dictionary.',
+        actionLabelEs: 'Abrir Mi Estudio',
+        actionLabelEn: 'Open My Study',
+        action: { type: 'view', view: 'study' }
+      }
+    ]
+  },
+  {
     version: '2.6.0-beta.3',
     date: '2026-12-25',
     headlineEs: 'Tu Libro Propio, Edición Bilingüe Auténtica y Novedades al Actualizar',

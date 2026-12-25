@@ -15,6 +15,7 @@ import bundledParaChapters from './data/para_chapters.json';
 
 import {
   buildParagraphIndex,
+  buildEnglishSectionIndex,
   searchParagraphs,
   normalizeText
 } from './utils/searchEngine';
@@ -53,6 +54,20 @@ const QUICK_TOPICS = [
   'nibbāna',
   'pensamientos',
   'muerte'
+];
+
+const QUICK_TOPICS_EN = [
+  'not-self',
+  'emptiness',
+  'impermanence',
+  'dependent origination',
+  'six sense bases',
+  'mindfulness',
+  'suffering',
+  'kamma',
+  'nibbana',
+  'jhana',
+  'death'
 ];
 
 const CHAPTER_GROUPS = [
@@ -122,7 +137,7 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem('mn_local_notes') || '[]'); } catch { return []; }
   });
   const [updaterInfo, setUpdaterInfo] = useState({
-    appVersion: '2.6.0-beta.1',
+    appVersion: '2.6.0-beta.2',
     contentVersion: '2026.12.25.2',
     contentSource: 'bundled',
     customManifestUrl: ''
@@ -540,14 +555,16 @@ export default function App() {
   }, [glossaryData]);
 
   const paraIndex = useMemo(() => buildParagraphIndex(suttasData), [suttasData]);
+  const enParaIndex = useMemo(() => buildEnglishSectionIndex(enSuttasMap, suttasById), [enSuttasMap, suttasById]);
 
-  // Intelligent Search calculations
+  // Intelligent Search calculations (automatically searches Bhikkhu Sujato's 152 English suttas when UI is in EN!)
   const conceptGuide = useMemo(() => findConceptGuide(searchQuery), [searchQuery]);
 
   const searchResults = useMemo(() => {
     if (!searchQuery.trim()) return { terms: [], results: [], totalMatches: 0 };
-    return searchParagraphs(paraIndex, searchQuery, { axisFilter: searchAxisFilter, limit: 150 });
-  }, [paraIndex, searchQuery, searchAxisFilter]);
+    const activeIndex = lang === 'en' && enParaIndex.length ? enParaIndex : paraIndex;
+    return searchParagraphs(activeIndex, searchQuery, { axisFilter: searchAxisFilter, limit: 150 });
+  }, [paraIndex, enParaIndex, lang, searchQuery, searchAxisFilter]);
 
   const noteSearchResults = useMemo(() => {
     if (!searchQuery.trim()) return [];
@@ -593,9 +610,27 @@ export default function App() {
   const activeChapter = chaptersData.find((c) => c.num === activeChapterNum) || chaptersData[0];
   const activeSutta = suttasById[activeSuttaNum] || suttasData[0];
   const activeEnSutta = enSuttasMap ? enSuttasMap[String(activeSutta?.num)] : null;
-  const activeAudioLang = view === 'library' && readingLang === 'en' ? 'en' : 'es';
+  const activeAudioLang = (view === 'library' && readingLang === 'en') || (view === 'chapters' && lang === 'en') ? 'en' : 'es';
 
-  // Audio session queue (automatically narrates English Sujato when readingLang === 'en'!)
+  // Helper: map a Spanish passage's section numbers to exact Bhikkhu Sujato English + Root Pali sections
+  const getEnglishPassageSections = (mnNum, pasBlocks) => {
+    const enS = enSuttasMap ? enSuttasMap[String(mnNum)] : null;
+    if (!enS?.sections?.length) return [];
+    const wantedSecs = new Set();
+    for (const blk of pasBlocks || []) {
+      for (const n of blk.nums || []) wantedSecs.add(n);
+    }
+    const exact = enS.sections.filter((sec) => wantedSecs.has(sec.sec));
+    if (exact.length > 0) return exact;
+    // Fallback by proportional range if section numbering differs slightly
+    const numsArr = [...wantedSecs].sort((a, b) => a - b);
+    if (!numsArr.length) return enS.sections.slice(0, 3);
+    const minN = Math.max(1, numsArr[0]);
+    const maxN = numsArr[numsArr.length - 1];
+    return enS.sections.filter((sec) => sec.sec >= minN && sec.sec <= maxN + 1).slice(0, 12);
+  };
+
+  // Audio session queue (narrates authentic Bhikkhu Sujato English when reading in EN!)
   const audioSession = useMemo(() => {
     if (view === 'library' && activeSutta) {
       if (readingLang === 'en' && activeEnSutta?.sections?.length) {
@@ -611,6 +646,18 @@ export default function App() {
     }
     if (view === 'chapters' && activeChapter) {
       const items = [];
+      if (lang === 'en' && enSuttasMap) {
+        activeChapter.passages.forEach((pas, pIdx) => {
+          const secs = getEnglishPassageSections(pas.mn, pas.blocks);
+          secs.forEach((sec, sIdx) => {
+            if (sec.en) {
+              items.push({ id: `ch-en-${activeChapter.num}-${pIdx}-${sIdx}`, label: `MN ${pas.mn}.${sec.sec}`, text: sec.en });
+            }
+          });
+        });
+        const enCh = CHAPTER_TITLES_EN[activeChapter.num];
+        return { title: `Ch. ${activeChapter.num} · ${enCh?.title || activeChapter.shortTitle}`, items };
+      }
       activeChapter.passages.forEach((pas, pIdx) => {
         pas.blocks.forEach((b, bIdx) => {
           if (b.type === 'para') {
@@ -621,7 +668,7 @@ export default function App() {
       return { title: `Cap. ${activeChapter.num} · ${activeChapter.shortTitle || activeChapter.title}`, items };
     }
     return { title: '', items: [] };
-  }, [view, activeSutta, activeChapter, readingLang, activeEnSutta]);
+  }, [view, activeSutta, activeChapter, readingLang, activeEnSutta, lang, enSuttasMap]);
 
   const handleAudioIndexChange = (nextIdx) => {
     setAudioIndex(nextIdx);
@@ -716,15 +763,25 @@ export default function App() {
   const filteredSuttas = useMemo(() => {
     const q = normalizeText(libraryFilter).trim();
     if (!q) return suttasData;
-    return suttasData.filter(
-      (s) =>
+    return suttasData.filter((s) => {
+      const enTitle = enSuttasMap?.[String(s.num)]?.titleEn || '';
+      return (
         `mn ${s.num}`.includes(q) ||
         String(s.num) === q ||
         normalizeText(s.pali).includes(q) ||
         normalizeText(s.es).includes(q) ||
+        normalizeText(enTitle).includes(q) ||
         normalizeText(s.summary).includes(q)
-    );
-  }, [libraryFilter, suttasData]);
+      );
+    });
+  }, [libraryFilter, suttasData, enSuttasMap]);
+
+  const getSuttaSubtitle = (s) => {
+    if (lang === 'en' && enSuttasMap?.[String(s.num)]?.titleEn) {
+      return enSuttasMap[String(s.num)].titleEn;
+    }
+    return s.es;
+  };
 
   const speakingItemId = audioOpen ? audioSession.items[audioIndex]?.id : null;
   const suttaIllustration = SUTTA_ILLUSTRATIONS[activeSutta?.num];
@@ -954,20 +1011,20 @@ export default function App() {
                 <div className="card" style={{ marginBottom: 20 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)', marginBottom: 10 }}>
                     <Sparkles size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
-                    Exploración inteligente guiada (te orienta por ángulos y rutas de lectura)
+                    {t(lang, 'quickExploreTitle')}
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                    {QUICK_TOPICS.map((t) => (
-                      <button key={t} className="chip" onClick={() => triggerSearch(t)}>
-                        <Search size={11} /> {t}
+                    {(lang === 'en' ? QUICK_TOPICS_EN : QUICK_TOPICS).map((topic) => (
+                      <button key={topic} className="chip" onClick={() => triggerSearch(topic)}>
+                        <Search size={11} /> {topic}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                  <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 21, margin: 0 }}>Ilustraciones pintadas de grandes símiles</h2>
-                  <button className="btn btn-ghost" onClick={() => setView('gallery')}>Ver las 12 obras <ArrowRight size={14} /></button>
+                  <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 21, margin: 0 }}>{t(lang, 'similesTitle')}</h2>
+                  <button className="btn btn-ghost" onClick={() => setView('gallery')}>{t(lang, 'viewAll12')} <ArrowRight size={14} /></button>
                 </div>
                 <div className="grid-3" style={{ marginBottom: 24 }}>
                   {[22, 121, 28].map((mn) => {
@@ -1296,8 +1353,12 @@ export default function App() {
                     )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <span className="badge-mn">{activeChapter.group} · Tema {activeChapter.num}</span>
-                        <span className="badge-gold">{activeChapter.sutta_count} suttas · {activeChapter.passage_count} pasajes</span>
+                        <span className="badge-mn">
+                          {lang === 'en' ? (CHAPTER_GROUPS_EN[activeChapter.group] || activeChapter.group) : activeChapter.group} · {lang === 'en' ? `Topic ${activeChapter.num}` : `Tema ${activeChapter.num}`}
+                        </span>
+                        <span className="badge-gold">
+                          {activeChapter.sutta_count} suttas · {activeChapter.passage_count} {lang === 'en' ? 'passages' : 'pasajes'}
+                        </span>
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button
@@ -1310,22 +1371,34 @@ export default function App() {
                             excerpt: activeChapter.subtitle || activeChapter.desc?.slice(0, 180)
                           })}
                         >
-                          <Bookmark size={13} /> {isFavorited(`ch_${activeChapter.num}`) ? 'Guardado' : 'Favorito'}
+                          <Bookmark size={13} /> {isFavorited(`ch_${activeChapter.num}`) ? t(lang, 'favSaved') : t(lang, 'favSave')}
                         </button>
                         <button className="btn btn-primary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => setAudioOpen(true)}>
-                          <Volume2 size={13} /> Escuchar capítulo
+                          <Volume2 size={13} /> {lang === 'en' ? 'Listen to chapter' : 'Escuchar capítulo'}
                         </button>
                       </div>
                     </div>
-                    <h1>{activeChapter.shortTitle || activeChapter.title}</h1>
-                    <div className="subtitle">{activeChapter.subtitle}</div>
-                    <p style={{ fontSize: 13.8, color: 'var(--ink-muted)', margin: '6px 0 0', lineHeight: 1.56 }}>
-                      {activeChapter.desc}
-                    </p>
+                    <h1>{lang === 'en' && CHAPTER_TITLES_EN[activeChapter.num] ? CHAPTER_TITLES_EN[activeChapter.num].title : (activeChapter.shortTitle || activeChapter.title)}</h1>
+                    <div className="subtitle">{lang === 'en' && CHAPTER_TITLES_EN[activeChapter.num] ? CHAPTER_TITLES_EN[activeChapter.num].sub : activeChapter.subtitle}</div>
+                    {lang === 'es' ? (
+                      <p style={{ fontSize: 13.8, color: 'var(--ink-muted)', margin: '6px 0 0', lineHeight: 1.56 }}>
+                        {activeChapter.desc}
+                      </p>
+                    ) : (
+                      <p style={{ fontSize: 12.2, color: 'var(--accent)', fontWeight: 600, margin: '8px 0 0' }}>
+                        {t(lang, 'sujatoCredit')}
+                      </p>
+                    )}
                   </div>
+
+                  {lang === 'en' && (enLoading || !enSuttasMap) && (
+                    <div className="card-soft" style={{ textAlign: 'center', padding: 24 }}>{t(lang, 'loadingEn')}</div>
+                  )}
 
                   {activeChapter.passages.map((pas, idxP) => {
                     const place = placesById[suttasById[pas.mn]?.place];
+                    const enTitleForPas = enSuttasMap?.[String(pas.mn)]?.titleEn || pas.es_title;
+                    const enSecsForPas = lang === 'en' && enSuttasMap ? getEnglishPassageSections(pas.mn, pas.blocks) : [];
                     return (
                       <section key={`${pas.mn}-${pas.sec_range}-${idxP}`} style={{ marginBottom: 28 }}>
                         <div
@@ -1339,7 +1412,9 @@ export default function App() {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                               <span className={pas.is_core ? 'badge-mn' : 'badge-gold'}>
-                                {pas.is_core ? '★ EXPOSICIÓN CENTRAL' : 'COMPLEMENTARIO'} · MN {pas.mn} ({pas.sec_range})
+                                {pas.is_core
+                                  ? (lang === 'en' ? '★ CORE EXPOSITION' : '★ EXPOSICIÓN CENTRAL')
+                                  : (lang === 'en' ? 'COMPLEMENTARY' : 'COMPLEMENTARIO')} · MN {pas.mn} ({pas.sec_range})
                               </span>
                               <span style={{ fontSize: 11.5, color: 'var(--ink-subtle)' }}>Orig. p. {pas.book_page}</span>
                             </div>
@@ -1350,16 +1425,37 @@ export default function App() {
                                 </button>
                               )}
                               <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => openSutta(pas.mn)}>
-                                <BookOpen size={11} /> Sutta completo
+                                <BookOpen size={11} /> {lang === 'en' ? 'Full sutta' : 'Sutta completo'}
                               </button>
                             </div>
                           </div>
                           <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: 16.5, marginTop: 6 }}>
-                            {pas.pali_title} <span style={{ fontWeight: 400, fontStyle: 'italic', color: 'var(--ink-muted)' }}>— {pas.es_title}</span>
+                            {pas.pali_title}{' '}
+                            <span style={{ fontWeight: 400, fontStyle: 'italic', color: 'var(--ink-muted)' }}>
+                              — {lang === 'en' ? enTitleForPas : pas.es_title}
+                            </span>
                           </div>
                         </div>
 
-                        {pas.blocks.map((blk, bi) => {
+                        {lang === 'en' && enSecsForPas.length > 0 ? (
+                          enSecsForPas.map((sec, si) => {
+                            const domId = `ch-en-${activeChapter.num}-${idxP}-${si}`;
+                            const isSpeaking = speakingItemId === domId;
+                            return (
+                              <div
+                                key={`${pas.mn}-en-${sec.sec}-${si}`}
+                                id={domId}
+                                className={`sutta-para ${isSpeaking ? 'speaking' : ''}`}
+                                style={{ fontSize: `${15.6 * fontScale}px` }}
+                                onClick={() => inspectParagraph(pas.mn, { label: String(sec.sec), nums: [sec.sec], text: sec.en })}
+                              >
+                                <span className="inspect-hint">Pāli / Translate</span>
+                                <span className="pnum">§{sec.sec}.</span>
+                                <span>{sec.en}</span>
+                              </div>
+                            );
+                          })
+                        ) : pas.blocks.map((blk, bi) => {
                           if (blk.type === 'subhead') return <div key={bi} className="sutta-subhead">{blk.text}</div>;
                           const domId = `ch-p-${activeChapter.num}-${idxP}-${bi}`;
                           const isSpeaking = speakingItemId === domId;
@@ -1404,13 +1500,13 @@ export default function App() {
                       type="text"
                       value={libraryFilter}
                       onChange={(e) => setLibraryFilter(e.target.value)}
-                      placeholder="Filtrar MN, título o tema…"
+                      placeholder={t(lang, 'filterPlaceholder')}
                     />
                   </div>
                   <div style={{ display: 'flex', gap: 4 }}>
-                    <button className={`chip ${librarySort === 'axis' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('axis')}>Por Tema</button>
-                    <button className={`chip ${librarySort === 'canonical' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('canonical')}>1–152</button>
-                    <button className={`chip ${librarySort === 'place' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('place')}>Por Lugar</button>
+                    <button className={`chip ${librarySort === 'axis' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('axis')}>{t(lang, 'sortAxis')}</button>
+                    <button className={`chip ${librarySort === 'canonical' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('canonical')}>{t(lang, 'sortCanonical')}</button>
+                    <button className={`chip ${librarySort === 'place' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('place')}>{t(lang, 'sortPlace')}</button>
                   </div>
                 </div>
 
@@ -1425,7 +1521,7 @@ export default function App() {
                         <span className="badge-mn">MN {s.num}</span>
                         <span style={{ fontWeight: 600, fontSize: 12.8 }}>{s.pali}</span>
                       </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 2 }}>{s.es}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 2 }}>{getSuttaSubtitle(s)}</div>
                     </button>
                   ))}
 
@@ -1465,7 +1561,7 @@ export default function App() {
                                   <span className="badge-mn">MN {s.num}</span>
                                   <span style={{ fontWeight: 600, fontSize: 12.6 }}>{s.pali}</span>
                                 </div>
-                                <div style={{ fontSize: 11.3, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 1 }}>{s.es}</div>
+                                <div style={{ fontSize: 11.3, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 1 }}>{getSuttaSubtitle(s)}</div>
                               </button>
                             ))}
                           </div>
@@ -1518,7 +1614,7 @@ export default function App() {
                                   <span className="badge-mn">MN {s.num}</span>
                                   <span style={{ fontWeight: 600, fontSize: 12.6 }}>{s.pali}</span>
                                 </div>
-                                <div style={{ fontSize: 11.2, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 1 }}>{s.es}</div>
+                                <div style={{ fontSize: 11.2, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 1 }}>{getSuttaSubtitle(s)}</div>
                               </button>
                             ))}
                           </div>

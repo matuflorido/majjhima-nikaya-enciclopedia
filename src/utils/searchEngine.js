@@ -35,8 +35,15 @@ const CONCEPT_EXPANSIONS = {
   'respiracion': ['respiracion', 'inhalar', 'exhalar', 'anapanassati'],
   'esfera de los sentidos': ['bases de los sentidos', 'seis bases', 'base sextuple', 'salayatana', 'ojo', 'contacto visual'],
   'sentidos': ['bases de los sentidos', 'seis bases', 'base sextuple', 'facultades sensoriales', 'contacto'],
-  'jhana': ['jhana', 'primer jhana', 'cuarto jhana', 'absorcion'],
-  'metta': ['benevolencia amorosa', 'metta', 'amor benevolente']
+  'jhana': ['jhana', 'primer jhana', 'cuarto jhana', 'absorcion', 'absorption'],
+  'metta': ['benevolencia amorosa', 'metta', 'amor benevolente', 'loving-kindness', 'love'],
+  'emptiness': ['emptiness', 'empty', 'void', 'sunnata', 'vacuidad'],
+  'not-self': ['not-self', 'not self', 'nonself', 'anatta', 'no yo', 'not mine'],
+  'impermanence': ['impermanence', 'impermanent', 'anicca', 'transitoriedad'],
+  'dependent origination': ['dependent origination', 'dependently originated', 'paticca', 'origen dependiente'],
+  'suffering': ['suffering', 'dukkha', 'sufrimiento', 'stress'],
+  'six sense bases': ['six sense', 'sense fields', 'eye consciousness', 'salayatana', 'seis bases'],
+  'death': ['death', 'dying', 'marana', 'muerte', 'mortality']
 };
 
 export function expandQueryTerms(rawQuery) {
@@ -71,6 +78,34 @@ export function buildParagraphIndex(suttas) {
         subhead: lastSubhead,
         text: blk.text,
         normText: normalizeText(blk.text + ' ' + lastSubhead + ' ' + s.pali + ' ' + s.es)
+      });
+    }
+  }
+  return index;
+}
+
+export function buildEnglishSectionIndex(enSuttasMap, suttasById) {
+  if (!enSuttasMap) return [];
+  const index = [];
+  for (const [mnKey, enSutta] of Object.entries(enSuttasMap)) {
+    const mn = Number(mnKey);
+    const meta = suttasById[mn];
+    if (!meta || !enSutta?.sections) continue;
+    for (const sec of enSutta.sections) {
+      if (!sec.en) continue;
+      index.push({
+        mn,
+        pali: meta.pali,
+        es: enSutta.titleEn || meta.es,
+        axis: meta.axis,
+        place: meta.place,
+        bookPage: meta.bookPage,
+        label: String(sec.sec),
+        nums: [sec.sec],
+        subhead: '',
+        text: sec.en,
+        paliText: sec.pali || '',
+        normText: normalizeText(`${sec.en} ${sec.pali || ''} ${meta.pali} ${enSutta.titleEn || ''}`)
       });
     }
   }

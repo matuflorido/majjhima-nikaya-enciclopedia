@@ -3,14 +3,23 @@ import {
   Play, Pause, Square, SkipBack, SkipForward, Volume2, Settings, X, Loader2, Sparkles, RefreshCw, CheckCircle2
 } from 'lucide-react';
 
-const EDGE_VOICES = [
-  { id: 'es-AR-TomasNeural', label: 'Tomás · Argentina (Neural gratis)' },
-  { id: 'es-AR-ElenaNeural', label: 'Elena · Argentina (Neural gratis)' },
-  { id: 'es-ES-AlvaroNeural', label: 'Álvaro · España (Neural gratis)' },
-  { id: 'es-ES-ElviraNeural', label: 'Elvira · España (Neural gratis)' },
-  { id: 'es-MX-JorgeNeural', label: 'Jorge · México (Neural gratis)' },
-  { id: 'es-CO-GonzaloNeural', label: 'Gonzalo · Colombia (Neural gratis)' }
+const EDGE_VOICES_ES = [
+  { id: 'es-AR-TomasNeural', label: 'Tomás · Argentina (ES · Neural gratis)' },
+  { id: 'es-AR-ElenaNeural', label: 'Elena · Argentina (ES · Neural gratis)' },
+  { id: 'es-ES-AlvaroNeural', label: 'Álvaro · España (ES · Neural gratis)' },
+  { id: 'es-ES-ElviraNeural', label: 'Elvira · España (ES · Neural gratis)' },
+  { id: 'es-MX-JorgeNeural', label: 'Jorge · México (ES · Neural gratis)' },
+  { id: 'es-CO-GonzaloNeural', label: 'Gonzalo · Colombia (ES · Neural gratis)' }
 ];
+
+const EDGE_VOICES_EN = [
+  { id: 'en-US-AndrewNeural', label: 'Andrew · US English (EN · Free Neural)' },
+  { id: 'en-GB-RyanNeural', label: 'Ryan · British English (EN · Free Neural)' },
+  { id: 'en-US-AriaNeural', label: 'Aria · US English (EN · Free Neural)' },
+  { id: 'en-AU-WilliamNeural', label: 'William · Australian English (EN · Free Neural)' }
+];
+
+const EDGE_VOICES = [...EDGE_VOICES_ES, ...EDGE_VOICES_EN];
 
 const FALLBACK_ELEVEN_VOICES = [
   { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', category: 'premade' },
@@ -23,7 +32,8 @@ export default function AudioReaderBar({
   activeIndex,
   onActiveIndexChange,
   isOpen,
-  onClose
+  onClose,
+  speechLang = 'es'
 }) {
   const [engine, setEngine] = useState(() => localStorage.getItem('tts_engine') || 'edge');
   const [edgeVoice, setEdgeVoice] = useState(() => localStorage.getItem('tts_edge_voice') || 'es-AR-TomasNeural');
@@ -84,7 +94,17 @@ export default function AudioReaderBar({
 
   useEffect(() => () => stopAll(), []);
   useEffect(() => { stopAll(); setError(''); }, [title]);
-  useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = rate; }, [rate]);
+  useEffect(() => {
+    if (speechLang === 'en' && !edgeVoice.startsWith('en-')) {
+      setEdgeVoice('en-US-AndrewNeural');
+    } else if (speechLang === 'es' && !edgeVoice.startsWith('es-')) {
+      setEdgeVoice('es-AR-TomasNeural');
+    }
+  }, [speechLang]);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = rate;
+  }, [rate]);
 
   const speakAt = async (index) => {
     if (!items || index < 0 || index >= items.length) {
@@ -106,10 +126,12 @@ export default function AudioReaderBar({
       window.speechSynthesis.cancel();
       const utt = new SpeechSynthesisUtterance(current.text);
       const voices = window.speechSynthesis.getVoices();
-      const esVoice = voices.find((v) => v.lang?.startsWith('es') && /Paulina|Mónica|Monica|Jorge|Juan|Helena|Sabina/i.test(v.name))
-        || voices.find((v) => v.lang?.startsWith('es'));
-      if (esVoice) utt.voice = esVoice;
-      utt.lang = 'es-ES';
+      const targetPrefix = speechLang === 'en' ? 'en' : 'es';
+      const preferredRx = speechLang === 'en' ? /Daniel|Samantha|Alex|Karen|Arthur/i : /Paulina|Mónica|Monica|Jorge|Juan|Helena|Sabina/i;
+      const matchedVoice = voices.find((v) => v.lang?.startsWith(targetPrefix) && preferredRx.test(v.name))
+        || voices.find((v) => v.lang?.startsWith(targetPrefix));
+      if (matchedVoice) utt.voice = matchedVoice;
+      utt.lang = speechLang === 'en' ? 'en-US' : 'es-ES';
       utt.rate = rate;
       utt.onend = () => {
         if (playingRef.current && idxRef.current === index) speakAt(index + 1);

@@ -414,7 +414,7 @@ ipcMain.handle('theravada:searchOnline', async (_, query) => {
     const url = `https://suttacentral.net/api/search/instant?query=${encodeURIComponent(q)}&limit=12&language=en`;
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'MajjhimaEnciclopediaTheravada/2.2-beta' }
+      headers: { 'User-Agent': 'MajjhimaEnciclopediaTheravada/2.6-beta' }
     });
     clearTimeout(timeout);
     if (!res.ok) return { ok: false, error: `SuttaCentral search HTTP ${res.status}` };
@@ -430,6 +430,94 @@ ipcMain.handle('theravada:searchOnline', async (_, query) => {
     return { ok: true, query: q, total: data.total || hits.length, hits };
   } catch (err) {
     return { ok: false, error: `Error al consultar SuttaCentral: ${err.message}` };
+  }
+});
+
+// Live Pāli Dictionary lookup via SuttaCentral Official Dictionary API (PTS + NCPED) with local offline cache
+ipcMain.handle('theravada:lookupPaliWord', async (_, rawWord) => {
+  const word = String(rawWord || '').trim().toLowerCase().replace(/[.,;:!?«»""''()\[\]]/g, '');
+  if (word.length < 2) return { ok: false, error: 'Ingresá una palabra pāli de al menos 2 letras.' };
+
+  const cacheKey = `pali_dict_${crypto.createHash('md5').update(word).digest('hex')}`;
+  const cached = readCache(cacheKey);
+  if (cached) return { ...cached, fromCache: true };
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    const res = await fetch(`https://suttacentral.net/api/dictionary_full/${encodeURIComponent(word)}`, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'MajjhimaEnciclopediaTheravada/2.6-beta' }
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return { ok: false, error: `Diccionario SuttaCentral HTTP ${res.status}` };
+    const arr = await res.json();
+    const entries = (Array.isArray(arr) ? arr : []).slice(0, 6).map((item) => ({
+      dict: item.dictname || 'Pāli Dictionary',
+      word: item.word || word,
+      grammar: item.grammar || '',
+      definition: Array.isArray(item.definition)
+        ? item.definition.map((d) => stripHtml(String(d))).filter(Boolean).slice(0, 6)
+        : [stripHtml(String(item.text || item.definition || ''))].filter(Boolean)
+    })).filter((e) => e.definition.length > 0);
+
+    const payload = {
+      ok: true,
+      word,
+      entries,
+      dpdUrl: `https://dpdict.net/?q=${encodeURIComponent(word)}`,
+      scUrl: `https://suttacentral.net/define/${encodeURIComponent(word)}`
+    };
+    writeCache(cacheKey, payload);
+    return payload;
+  } catch (err) {
+    return { ok: false, error: `No se pudo consultar el Diccionario Pāli: ${err.message}` };
+  }
+});
+
+// Live SuttaCentral Suttaplex lookup: lists all Spanish & English translators (Isidatta, Baron, Sujato, Bodhi, Horner, etc.)
+ipcMain.handle('theravada:fetchTranslationsIndex', async (_, mnNum) => {
+  const num = parseInt(mnNum, 10);
+  if (!num || num < 1 || num > 152) return { ok: false, error: 'MN inválido' };
+
+  const cacheKey = `suttaplex_mn${num}_v1`;
+  const cached = readCache(cacheKey);
+  if (cached) return { ...cached, fromCache: true };
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    const res = await fetch(`https://suttacentral.net/api/suttaplex/mn${num}`, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'MajjhimaEnciclopediaTheravada/2.6-beta' }
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return { ok: false, error: `SuttaCentral suttaplex HTTP ${res.status}` };
+    const arr = await res.json();
+    const plex = Array.isArray(arr) ? arr[0] : arr;
+    const allTrans = (plex?.translations || [])
+      .filter((t) => t.lang === 'es' || t.lang === 'en')
+      .map((t) => ({
+        lang: t.lang,
+        langName: t.lang_name || t.lang,
+        author: t.author || t.author_uid || 'Traductor',
+        authorUid: t.author_uid || '',
+        pub: t.publication_date || '',
+        url: `https://suttacentral.net/mn${num}/${t.lang}/${t.author_uid}`
+      }));
+
+    const payload = {
+      ok: true,
+      mn: num,
+      originalTitle: plex?.original_title || '',
+      translatedTitle: plex?.translated_title || '',
+      blurb: stripHtml(plex?.blurb || ''),
+      translations: allTrans
+    };
+    writeCache(cacheKey, payload);
+    return payload;
+  } catch (err) {
+    return { ok: false, error: `Sin conexión con SuttaCentral: ${err.message}` };
   }
 });
 

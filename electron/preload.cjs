@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('theravadaAPI', {
   fetchSuttaCentral: (mnNum) => ipcRenderer.invoke('theravada:fetchSuttaCentral', mnNum),
   fetchDhammatalks: (mnNum) => ipcRenderer.invoke('theravada:fetchDhammatalks', mnNum),
   searchOnline: (query) => ipcRenderer.invoke('theravada:searchOnline', query),
+  lookupPaliWord: (word) => ipcRenderer.invoke('theravada:lookupPaliWord', word),
+  fetchTranslationsIndex: (mnNum) => ipcRenderer.invoke('theravada:fetchTranslationsIndex', mnNum),
   synthesizeSpeech: (payload) => ipcRenderer.invoke('tts:synthesize', payload),
   getElevenInfo: (key) => ipcRenderer.invoke('tts:getElevenInfo', key),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),

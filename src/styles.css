@@ -1285,3 +1285,86 @@ mark {
   font-weight: 600;
   flex-shrink: 0;
 }
+
+/* Bilingual ES / EN Switcher & Parallel Translation View */
+.lang-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--bg-soft);
+  -webkit-app-region: no-drag;
+}
+
+.lang-switch button {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 8px;
+  cursor: pointer;
+  letter-spacing: 0.05em;
+  transition: all 0.14s;
+}
+
+.lang-switch button.active {
+  background: var(--accent);
+  color: #FFF;
+}
+
+.parallel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.parallel-card {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.14s;
+}
+
+.parallel-card:hover {
+  border-color: var(--accent);
+}
+
+.parallel-pali-row {
+  padding: 9px 14px;
+  background: var(--bg-tint);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  color: var(--accent);
+  line-height: 1.55;
+}
+
+.parallel-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+}
+
+.parallel-col {
+  padding: 12px 15px;
+  font-family: var(--font-serif);
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.parallel-col:first-child {
+  border-right: 1px solid var(--border);
+}
+
+.parallel-col-head {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 6px;
+}

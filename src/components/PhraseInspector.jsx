@@ -12,6 +12,7 @@ export default function PhraseInspector({
   chapters,
   paraChapters,
   placesById,
+  lang = 'es',
   onClose,
   onOpenSutta,
   onOpenChapter,
@@ -23,6 +24,10 @@ export default function PhraseInspector({
   const [scLoading, setScLoading] = useState(false);
   const [dtData, setDtData] = useState(null);
   const [dtLoading, setDtLoading] = useState(false);
+  const [transIdx, setTransIdx] = useState(null);
+  const [dictQuery, setDictQuery] = useState('');
+  const [dictResult, setDictResult] = useState(null);
+  const [dictLoading, setDictLoading] = useState(false);
   const [liveSearch, setLiveSearch] = useState(null);
   const [liveSearchLoading, setLiveSearchLoading] = useState(false);
   const [customOnlineQuery, setCustomOnlineQuery] = useState('');
@@ -35,6 +40,8 @@ export default function PhraseInspector({
   useEffect(() => {
     setScData(null);
     setDtData(null);
+    setTransIdx(null);
+    setDictResult(null);
     setLiveSearch(null);
     setCustomOnlineQuery(selection?.highlightPhrase || '');
   }, [mn, selection?.label, selection?.highlightPhrase]);
@@ -50,16 +57,31 @@ export default function PhraseInspector({
     }
   }, [tab, mn, scData, scLoading]);
 
-  // Auto-load Dhammatalks (Thanissaro Bhikkhu) when user opens 'masters' tab
+  // Auto-load Dhammatalks (Thanissaro Bhikkhu) + SuttaCentral Multi-Translator Index when user opens 'masters' tab
   useEffect(() => {
-    if (tab === 'masters' && mn && !dtData && !dtLoading && window.theravadaAPI) {
-      setDtLoading(true);
-      window.theravadaAPI.fetchDhammatalks(mn).then((res) => {
-        setDtData(res);
-        setDtLoading(false);
-      });
+    if (tab === 'masters' && mn && window.theravadaAPI) {
+      if (!dtData && !dtLoading) {
+        setDtLoading(true);
+        window.theravadaAPI.fetchDhammatalks(mn).then((res) => {
+          setDtData(res);
+          setDtLoading(false);
+        });
+      }
+      if (!transIdx && window.theravadaAPI.fetchTranslationsIndex) {
+        window.theravadaAPI.fetchTranslationsIndex(mn).then((res) => setTransIdx(res));
+      }
     }
-  }, [tab, mn, dtData, dtLoading]);
+  }, [tab, mn, dtData, dtLoading, transIdx]);
+
+  const runPaliDictLookup = async (wordStr) => {
+    const w = (wordStr || dictQuery || '').trim();
+    if (!w || !window.theravadaAPI?.lookupPaliWord) return;
+    setDictQuery(w);
+    setDictLoading(true);
+    const res = await window.theravadaAPI.lookupPaliWord(w);
+    setDictResult(res);
+    setDictLoading(false);
+  };
 
   if (!selection || !sutta) return null;
 
@@ -130,16 +152,16 @@ export default function PhraseInspector({
       {/* 4 Scholarly Tabs */}
       <div className="inspector-tabs">
         <button className={`inspector-tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>
-          Notas BB/MA ({suttaNotes.length})
+          {lang === 'en' ? `Notes (${suttaNotes.length})` : `Notas BB/MA (${suttaNotes.length})`}
         </button>
         <button className={`inspector-tab ${tab === 'pali' ? 'active' : ''}`} onClick={() => setTab('pali')}>
           Pāli · Sujato
         </button>
         <button className={`inspector-tab ${tab === 'masters' ? 'active' : ''}`} onClick={() => setTab('masters')}>
-          Maestros Web
+          {lang === 'en' ? 'Translate / Masters' : 'Traducir · Maestros'}
         </button>
         <button className={`inspector-tab ${tab === 'links' ? 'active' : ''}`} onClick={() => setTab('links')}>
-          Temas / Mapa
+          {lang === 'en' ? 'Topics / Map' : 'Temas / Mapa'}
         </button>
       </div>
 
@@ -296,13 +318,145 @@ export default function PhraseInspector({
           </div>
         )}
 
-        {/* TAB 3: Live Theravada Masters (Thanissaro Bhikkhu Dhammatalks + Live SC Phrase Search + Official Portals) */}
+        {/* TAB 3: Translation Reference Engine (Pali Dictionary PTS/DPD + Nandisena + Bhikkhu Bodhi + Thanissaro + SuttaCentral ES/EN) */}
         {tab === 'masters' && (
           <div>
-            {/* Live phrase/term search on SuttaCentral */}
+            {/* 1. Live Pāli Philological Dictionary (for verifying translations word by word) */}
+            <div className="card-soft" style={{ background: 'var(--bg-tint)', borderColor: 'var(--accent)', marginBottom: 14 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--accent)', marginBottom: 6 }}>
+                {lang === 'en' ? 'Live Pāli Dictionary (PTS / NCPED / DPD)' : 'Diccionario Pāli Filológico en Vivo (para traducir)'}
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  type="text"
+                  value={dictQuery}
+                  onChange={(e) => setDictQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && runPaliDictLookup()}
+                  placeholder={lang === 'en' ? 'Type a Pāli word (e.g. anattā, saṅkhāra, dukkha)…' : 'Escribí una palabra Pāli (ej. suññatā, saṅkhāra, anattā)…'}
+                  style={{
+                    flex: 1, padding: '6px 9px', borderRadius: 6,
+                    border: '1px solid var(--border)', background: 'var(--bg-elev)',
+                    color: 'var(--ink)', fontSize: 12.5
+                  }}
+                />
+                <button className="btn btn-primary" onClick={() => runPaliDictLookup()}>
+                  <Search size={13} /> {lang === 'en' ? 'Define' : 'Definir'}
+                </button>
+              </div>
+              {glossTerms.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 7 }}>
+                  {glossTerms.slice(0, 6).map((g) => (
+                    <button
+                      key={`dict-${g.term}`}
+                      className="chip"
+                      style={{ fontSize: 10.5, padding: '2px 8px' }}
+                      onClick={() => runPaliDictLookup(g.term)}
+                    >
+                      {g.term}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {dictLoading && <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-muted)' }}>Consultando diccionario Pāli en SuttaCentral…</div>}
+              {dictResult && dictResult.ok && (
+                <div style={{ marginTop: 10 }}>
+                  {dictResult.entries.length === 0 ? (
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                      No se encontró entrada exacta para «{dictResult.word}». Probá abrir en Digital Pāli Dictionary (DPD):
+                    </div>
+                  ) : (
+                    dictResult.entries.slice(0, 3).map((e, i) => (
+                      <div key={i} className="card" style={{ padding: '8px 10px', marginBottom: 6 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                          <strong style={{ color: 'var(--accent)', fontSize: 12.5 }}>{e.word}</strong>
+                          <span style={{ fontSize: 10, color: 'var(--gold)', fontWeight: 700 }}>{e.dict}</span>
+                        </div>
+                        {e.grammar && <div style={{ fontSize: 11, color: 'var(--ink-subtle)', fontStyle: 'italic' }}>{e.grammar}</div>}
+                        <div style={{ fontSize: 12, lineHeight: 1.5, marginTop: 3 }}>
+                          {e.definition.join(' · ').slice(0, 340)}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                    <button className="btn" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => openExt(dictResult.dpdUrl)}>
+                      Digital Pāli Dictionary (DPD) <ExternalLink size={10} />
+                    </button>
+                    <button className="btn" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => openExt(dictResult.scUrl)}>
+                      SuttaCentral Define <ExternalLink size={10} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Targeted Translation References by Great Masters (Bhikkhu Nandisena, Bhikkhu Bodhi, Bosque Theravada, SuttaCentral ES/EN) */}
+            <div className="card-soft" style={{ background: 'var(--bg-amber)', marginBottom: 14 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--gold)', marginBottom: 7 }}>
+                {lang === 'en' ? `Master References & Lectures for MN ${mn}` : `Referencias de Maestros para Traducir MN ${mn}`}
+              </div>
+              <div style={{ fontSize: 11.8, color: 'var(--ink-muted)', marginBottom: 8, lineHeight: 1.48 }}>
+                {lang === 'en'
+                  ? 'Direct filtered lookups on Ven. Bhikkhu Bodhi (BAUS lectures & BPS), Ven. Bhikkhu Nandisena (Dhamma Vihāra), Bosque Theravāda & SuttaCentral:'
+                  : 'Búsquedas directas filtradas en Ven. Bhikkhu Nandisena (Dhamma Vihāra), Bosque Theravāda, Ven. Bhikkhu Bodhi (clases BAUS y BPS) y SuttaCentral:'}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {[
+                  {
+                    label: `Ven. Bhikkhu Nandisena · Dhamma Vihāra (MN ${mn} / ${sutta.pali.split(' ')[0]})`,
+                    url: `https://www.google.com/search?q=${encodeURIComponent(`site:dhammavihara.org "MN ${mn}" OR "${sutta.pali.replace(' Sutta', '')}" OR "Bhikkhu Nandisena"`)}`
+                  },
+                  {
+                    label: `Bosque Theravāda · Traducciones y comentarios ES (MN ${mn})`,
+                    url: `https://www.google.com/search?q=${encodeURIComponent(`site:bosquetheravada.org "MN ${mn}" OR "${sutta.pali.replace(' Sutta', '')}"`)}`
+                  },
+                  {
+                    label: `Ven. Bhikkhu Bodhi · Clases del Majjhima Nikāya (BAUS · MN ${mn})`,
+                    url: `https://www.google.com/search?q=${encodeURIComponent(`"Bhikkhu Bodhi" "MN ${mn}" OR "${sutta.pali}" BAUS lecture`)}`
+                  },
+                  {
+                    label: `Ven. Bhikkhu Bodhi · ReadingFaithfully / BPS (MN ${mn})`,
+                    url: `https://www.google.com/search?q=${encodeURIComponent(`(site:bps.lk OR site:readingfaithfully.org OR site:accesstoinsight.org) "MN ${mn}" "${sutta.pali.replace(' Sutta', '')}"`)}`
+                  },
+                  {
+                    label: `Digital Pāli Dictionary (DPD) · Raíz de «${sutta.pali.split(' ')[0]}»`,
+                    url: `https://dpdict.net/?q=${encodeURIComponent(dictQuery || glossTerms[0]?.term || sutta.pali.split(' ')[0])}`
+                  }
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    className="btn"
+                    style={{ justifyContent: 'space-between', width: '100%', fontSize: 11.8, textAlign: 'left' }}
+                    onClick={() => openExt(item.url)}
+                  >
+                    <span><Globe size={12} style={{ verticalAlign: -2, marginRight: 6 }} />{item.label}</span>
+                    <ExternalLink size={11} style={{ flexShrink: 0 }} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. Available Spanish & English Translations on SuttaCentral (Live Suttaplex) */}
+            {transIdx?.ok && transIdx.translations?.length > 0 && (
+              <div className="card-soft" style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--accent)', marginBottom: 6 }}>
+                  {lang === 'en' ? `Available ES & EN Translations on SuttaCentral (${transIdx.translations.length})` : `Traducciones ES y EN disponibles en SuttaCentral (${transIdx.translations.length})`}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {transIdx.translations.map((tr, i) => (
+                    <button key={i} className="chip" style={{ fontSize: 11 }} onClick={() => openExt(tr.url)}>
+                      <strong>[{tr.lang.toUpperCase()}]</strong> {tr.author} {tr.pub ? `(${tr.pub})` : ''} <ExternalLink size={10} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 4. Live phrase/term search on SuttaCentral */}
             <div className="card-soft" style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--accent)', marginBottom: 6 }}>
-                Buscar frase o término en SuttaCentral (En vivo)
+                {lang === 'en' ? 'Live Phrase Search on SuttaCentral' : 'Buscar frase o término en SuttaCentral (En vivo)'}
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <input

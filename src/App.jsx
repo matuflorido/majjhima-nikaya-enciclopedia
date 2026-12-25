@@ -19,6 +19,7 @@ import {
   normalizeText
 } from './utils/searchEngine';
 import { findConceptGuide, searchScholarlyNotes } from './utils/smartAdvisor';
+import { t, CHAPTER_GROUPS_EN, CHAPTER_TITLES_EN, AXES_EN } from './utils/i18n';
 
 import AtlasView from './components/AtlasView';
 import PhraseInspector from './components/PhraseInspector';
@@ -80,6 +81,13 @@ export default function App() {
   const [fontScale, setFontScale] = useState(1);
   const [showInlineNotes, setShowInlineNotes] = useState(true);
 
+  // Bilingual ES / EN UI + Sutta Reading Mode ('es' | 'en' | 'parallel') + Offline Sujato English Corpus
+  const [lang, setLang] = useState(() => localStorage.getItem('mn_ui_lang') || 'es');
+  const [readingLang, setReadingLang] = useState(() => localStorage.getItem('mn_read_lang') || 'es');
+  const [showParallelPali, setShowParallelPali] = useState(true);
+  const [enSuttasMap, setEnSuttasMap] = useState(null);
+  const [enLoading, setEnLoading] = useState(false);
+
   // Navigation state
   const [activeChapterNum, setActiveChapterNum] = useState(1);
   const [activeSuttaNum, setActiveSuttaNum] = useState(9);
@@ -114,7 +122,7 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem('mn_local_notes') || '[]'); } catch { return []; }
   });
   const [updaterInfo, setUpdaterInfo] = useState({
-    appVersion: '2.5.0-beta.2',
+    appVersion: '2.6.0-beta.1',
     contentVersion: '2026.12.25.2',
     contentSource: 'bundled',
     customManifestUrl: ''
@@ -156,6 +164,32 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   }, [dark]);
+
+  useEffect(() => {
+    localStorage.setItem('mn_ui_lang', lang);
+  }, [lang]);
+
+  useEffect(() => {
+    localStorage.setItem('mn_read_lang', readingLang);
+  }, [readingLang]);
+
+  // Lazy-load 100% offline Bhikkhu Sujato English + Root Pāli corpus (152 suttas, CC0) on demand
+  useEffect(() => {
+    if ((lang === 'en' || readingLang === 'en' || readingLang === 'parallel') && !enSuttasMap && !enLoading) {
+      setEnLoading(true);
+      fetch('./data/suttas_en_sujato.json')
+        .then((r) => r.json())
+        .then((d) => { setEnSuttasMap(d); setEnLoading(false); })
+        .catch(() => setEnLoading(false));
+    }
+  }, [lang, readingLang, enSuttasMap, enLoading]);
+
+  const switchAppLanguage = (nextLang) => {
+    setLang(nextLang);
+    if (readingLang !== 'parallel') {
+      setReadingLang(nextLang);
+    }
+  };
 
   useEffect(() => {
     const onKey = (e) => {
@@ -558,10 +592,18 @@ export default function App() {
 
   const activeChapter = chaptersData.find((c) => c.num === activeChapterNum) || chaptersData[0];
   const activeSutta = suttasById[activeSuttaNum] || suttasData[0];
+  const activeEnSutta = enSuttasMap ? enSuttasMap[String(activeSutta?.num)] : null;
+  const activeAudioLang = view === 'library' && readingLang === 'en' ? 'en' : 'es';
 
-  // Audio session queue
+  // Audio session queue (automatically narrates English Sujato when readingLang === 'en'!)
   const audioSession = useMemo(() => {
     if (view === 'library' && activeSutta) {
+      if (readingLang === 'en' && activeEnSutta?.sections?.length) {
+        const items = activeEnSutta.sections
+          .filter((sec) => sec.en)
+          .map((sec) => ({ id: `sutta-en-${activeSutta.num}-${sec.sec}`, label: `§${sec.sec}`, text: sec.en }));
+        return { title: `MN ${activeSutta.num} · ${activeEnSutta.titleEn || activeSutta.pali}`, items };
+      }
       const items = activeSutta.blocks
         .filter((b) => b.type === 'para')
         .map((b) => ({ id: `sutta-p-${activeSutta.num}-${b.label}`, label: b.label, text: b.text }));
@@ -579,7 +621,7 @@ export default function App() {
       return { title: `Cap. ${activeChapter.num} · ${activeChapter.shortTitle || activeChapter.title}`, items };
     }
     return { title: '', items: [] };
-  }, [view, activeSutta, activeChapter]);
+  }, [view, activeSutta, activeChapter, readingLang, activeEnSutta]);
 
   const handleAudioIndexChange = (nextIdx) => {
     setAudioIndex(nextIdx);
@@ -699,40 +741,40 @@ export default function App() {
               Majjhima Nikāya
               <span style={{ fontSize: 9.5, fontWeight: 800, padding: '1px 5px', borderRadius: 4, background: 'var(--gold)', color: '#FFF', letterSpacing: 0.6 }}>BETA</span>
             </div>
-            <div className="brand-sub">Enciclopedia Theravāda</div>
+            <div className="brand-sub">{t(lang, 'brandSub')}</div>
           </div>
         </div>
 
         <nav className="nav-list">
           <button className={`nav-item ${view === 'home' ? 'active' : ''}`} onClick={() => setView('home')}>
-            <Home size={16} /> Inicio
+            <Home size={16} /> {t(lang, 'navHome')}
           </button>
           <button className={`nav-item ${view === 'search' ? 'active' : ''}`} onClick={() => setView('search')}>
-            <Search size={16} /> Buscador Guiado
-            <span className="nav-badge">Guía</span>
+            <Search size={16} /> {t(lang, 'navSearch')}
+            <span className="nav-badge">{t(lang, 'navSearchBadge')}</span>
           </button>
           <button className={`nav-item ${view === 'chapters' ? 'active' : ''}`} onClick={() => setView('chapters')}>
-            <Layers size={16} /> Enciclopedia por Temas
+            <Layers size={16} /> {t(lang, 'navChapters')}
             <span className="nav-badge">19</span>
           </button>
           <button className={`nav-item ${view === 'library' ? 'active' : ''}`} onClick={() => setView('library')}>
-            <BookOpen size={16} /> Biblioteca Completa
+            <BookOpen size={16} /> {t(lang, 'navLibrary')}
             <span className="nav-badge">152</span>
           </button>
           <button className={`nav-item ${view === 'atlas' ? 'active' : ''}`} onClick={() => setView('atlas')}>
-            <MapPin size={16} /> Atlas Histórico / Actual
+            <MapPin size={16} /> {t(lang, 'navAtlas')}
             <span className="nav-badge">17</span>
           </button>
           <button className={`nav-item ${view === 'gallery' ? 'active' : ''}`} onClick={() => setView('gallery')}>
-            <ImageIcon size={16} /> Ilustraciones y Símiles
+            <ImageIcon size={16} /> {t(lang, 'navGallery')}
             <span className="nav-badge">12</span>
           </button>
           <button className={`nav-item ${view === 'glossary' ? 'active' : ''}`} onClick={() => setView('glossary')}>
-            <BookA size={16} /> Glosario Pāli–Español
+            <BookA size={16} /> {t(lang, 'navGlossary')}
             <span className="nav-badge">580</span>
           </button>
           <button className={`nav-item ${view === 'study' ? 'active' : ''}`} onClick={() => setView('study')}>
-            <Bookmark size={16} /> Mi Estudio
+            <Bookmark size={16} /> {t(lang, 'navStudy')}
             <span className="nav-badge">{favorites.length + personalNotes.length}</span>
           </button>
         </nav>
@@ -774,11 +816,17 @@ export default function App() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && searchQuery.trim()) setView('search');
               }}
-              placeholder="Buscar tema, pregunta o término (ej. no yo, vacuidad, impermanencia, karma)…"
+              placeholder={t(lang, 'searchPlaceholder')}
             />
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {/* Bilingual ES / EN Language Switcher */}
+            <div className="lang-switch" title="Cambiar idioma / Switch language">
+              <button className={lang === 'es' ? 'active' : ''} onClick={() => switchAppLanguage('es')}>ES</button>
+              <button className={lang === 'en' ? 'active' : ''} onClick={() => switchAppLanguage('en')}>EN</button>
+            </div>
+
             {(view === 'library' || view === 'chapters') && (
               <>
                 <button
@@ -787,14 +835,14 @@ export default function App() {
                   onClick={() => setShowInlineNotes((v) => !v)}
                   title="Mostrar u ocultar pop-ups de comentarios [1][2] y glosario dentro del texto"
                 >
-                  <MessageSquareText size={13} /> Comentarios en texto
+                  <MessageSquareText size={13} /> {t(lang, 'inlineCommentsBtn')}
                 </button>
                 <button
                   className={`btn ${audioOpen ? 'btn-primary' : ''}`}
                   style={{ padding: '4px 10px', fontSize: 11.5 }}
                   onClick={() => setAudioOpen((o) => !o)}
                 >
-                  <Volume2 size={13} /> {audioOpen ? 'Ocultar voz' : 'Escuchar'}
+                  <Volume2 size={13} /> {audioOpen ? t(lang, 'hideVoiceBtn') : t(lang, 'listenBtn')}
                 </button>
               </>
             )}
@@ -878,23 +926,23 @@ export default function App() {
                 <div className="sutta-hero" style={{ display: 'grid', gridTemplateColumns: '1.32fr 1fr', gap: 24, alignItems: 'center' }}>
                   <div>
                     <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase', color: 'var(--gold)' }}>
-                      Canon Pāli · Sutta Piṭaka · Escuela Theravāda
+                      {t(lang, 'heroKicker')}
                     </div>
                     <h1 style={{ fontSize: 32, margin: '8px 0 8px' }}>
-                      Enciclopedia Interactiva del Majjhima Nikāya
+                      {t(lang, 'heroTitle')}
                     </h1>
                     <p style={{ fontSize: 14.2, color: 'var(--ink-muted)', lineHeight: 1.6, margin: '0 0 16px' }}>
-                      Estudiá o <strong>escuchá en voz alta</strong> los <strong>152 suttas completos</strong> con <strong>1.371 notas pop-up de Bhikkhu Bodhi y Buddhaghosa (MA)</strong> integradas dentro del texto, <strong>buscador guiado por ángulos doctrinales</strong>, <strong>19 temas ordenados</strong> y <strong>Atlas interactivo con rutas a pie</strong>.
+                      {t(lang, 'heroBody')}
                     </p>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button className="btn btn-primary" onClick={() => setView('search')}>
-                        <Sparkles size={14} /> Buscador Guiado
+                        <Sparkles size={14} /> {t(lang, 'btnGuidedSearch')}
                       </button>
                       <button className="btn" onClick={() => setView('chapters')}>
-                        <Layers size={14} /> 19 Temas Ordenados
+                        <Layers size={14} /> {t(lang, 'btnTopics')}
                       </button>
                       <button className="btn" onClick={() => setView('atlas')}>
-                        <Compass size={14} /> Atlas y Rutas a Pie
+                        <Compass size={14} /> {t(lang, 'btnAtlas')}
                       </button>
                     </div>
                   </div>
@@ -1194,10 +1242,10 @@ export default function App() {
               <div className="list-col" style={{ width: 325 }}>
                 <div className="list-col-head">
                   <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent)', letterSpacing: 0.8 }}>
-                    Enciclopedia por Temas
+                    {t(lang, 'navChapters')}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                    19 temas agrupados en 4 pilares · 488 pasajes
+                    {lang === 'en' ? '19 topics in 4 pillars · 488 passages' : '19 temas agrupados en 4 pilares · 488 pasajes'}
                   </div>
                 </div>
                 <div className="list-col-scroll">
@@ -1209,9 +1257,11 @@ export default function App() {
                           fontSize: 10.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8,
                           color: 'var(--gold)', padding: '6px 9px 4px', borderBottom: '1px solid var(--border)', marginBottom: 5
                         }}>
-                          {['I', 'II', 'III', 'IV'][gi]}. {grpName}
+                          {['I', 'II', 'III', 'IV'][gi]}. {lang === 'en' ? (CHAPTER_GROUPS_EN[grpName] || grpName) : grpName}
                         </div>
-                        {grpChapters.map((ch) => (
+                        {grpChapters.map((ch) => {
+                          const enCh = CHAPTER_TITLES_EN[ch.num];
+                          return (
                           <button
                             key={ch.num}
                             className={`list-row ${ch.num === activeChapter.num ? 'active' : ''}`}
@@ -1220,17 +1270,18 @@ export default function App() {
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
                               <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: 15, color: 'var(--ink)', lineHeight: 1.25 }}>
-                                {ch.shortTitle || ch.title}
+                                {lang === 'en' && enCh ? enCh.title : (ch.shortTitle || ch.title)}
                               </div>
                               <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--accent)', whiteSpace: 'nowrap' }}>
                                 {ch.passage_count}
                               </span>
                             </div>
                             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2, lineHeight: 1.35 }}>
-                              {ch.subtitle}
+                              {lang === 'en' && enCh ? enCh.sub : ch.subtitle}
                             </div>
                           </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     );
                   })}
@@ -1391,7 +1442,7 @@ export default function App() {
                         >
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink)', lineHeight: 1.25 }}>
-                              {ax.id}. {ax.title.split(':')[0]}
+                              {ax.id}. {lang === 'en' ? (AXES_EN[ax.id] || ax.title.split(':')[0]) : ax.title.split(':')[0]}
                             </div>
                             <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
                               {ax.title.includes(':') ? ax.title.split(':')[1].trim().slice(0, 52) + '…' : ''}
@@ -1526,20 +1577,69 @@ export default function App() {
                     </div>
 
                     <h1>{activeSutta.num}. {activeSutta.pali}</h1>
-                    <div className="subtitle">{activeSutta.es}</div>
-                    {activeSutta.summary && (
-                      <div style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.54, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                    <div className="subtitle">
+                      {readingLang === 'en' && activeEnSutta?.titleEn
+                        ? activeEnSutta.titleEn
+                        : readingLang === 'parallel' && activeEnSutta?.titleEn
+                          ? `${activeSutta.es} · ${activeEnSutta.titleEn}`
+                          : activeSutta.es}
+                    </div>
+
+                    {/* Reading Language Mode Switcher (ES | EN Sujato Offline | Parallel ES+EN+Pāli) */}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <button
+                          className={`chip ${readingLang === 'es' ? 'active' : ''}`}
+                          onClick={() => { setReadingLang('es'); setAudioIndex(0); }}
+                        >
+                          {t(lang, 'readModeEs')}
+                        </button>
+                        <button
+                          className={`chip ${readingLang === 'en' ? 'active' : ''}`}
+                          onClick={() => { setReadingLang('en'); setAudioIndex(0); }}
+                        >
+                          {t(lang, 'readModeEn')}
+                        </button>
+                        <button
+                          className={`chip ${readingLang === 'parallel' ? 'active' : ''}`}
+                          onClick={() => { setReadingLang('parallel'); setAudioIndex(0); }}
+                        >
+                          {t(lang, 'readModeParallel')}
+                        </button>
+                      </div>
+
+                      {readingLang === 'parallel' && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--ink-muted)', cursor: 'pointer' }}>
+                          <input type="checkbox" checked={showParallelPali} onChange={(e) => setShowParallelPali(e.target.checked)} />
+                          {t(lang, 'showPaliRow')}
+                        </label>
+                      )}
+                    </div>
+
+                    {readingLang === 'es' && activeSutta.summary && (
+                      <div style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.54, marginTop: 10 }}>
                         {activeSutta.summary}
                       </div>
                     )}
-                    {showInlineNotes && activeSutta.noteCount > 0 && (
-                      <div style={{ fontSize: 11.5, color: 'var(--gold)', marginTop: 8 }}>
-                        Tip de lectura: tocá cualquier numerito dorado <span className="inline-note-badge" style={{ pointerEvents: 'none', verticalAlign: 'middle' }}>1</span> para abrir el comentario exacto de Bhikkhu Bodhi / Buddhaghosa (MA) en pop-up, o tocá una palabra pāli subrayada para ver su glosario.
+                    {readingLang === 'en' && (
+                      <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 8, fontWeight: 600 }}>
+                        {t(lang, 'sujatoCredit')}
                       </div>
                     )}
+                    {readingLang === 'parallel' && (
+                      <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 8, fontWeight: 600 }}>
+                        {t(lang, 'parallelCredit')}
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11.5, color: 'var(--gold)', marginTop: 6 }}>
+                      {readingLang === 'es' && showInlineNotes && activeSutta.noteCount > 0
+                        ? <>Tip de lectura: tocá cualquier numerito dorado <span className="inline-note-badge" style={{ pointerEvents: 'none', verticalAlign: 'middle' }}>1</span> para abrir la nota de Bhikkhu Bodhi / MA, o clic en un párrafo para abrir Diccionario Pāli, Bhikkhu Nandisena y Bhikkhu Bodhi.</>
+                        : t(lang, 'translateTip')}
+                    </div>
                   </div>
 
-                  {activeSutta.blocks.map((blk, i) => {
+                  {/* MODE A: SPANISH (FULL VERBATIM WITH INLINE POP-UP NOTES) */}
+                  {readingLang === 'es' && activeSutta.blocks.map((blk, i) => {
                     if (blk.type === 'subhead') return <div key={i} className="sutta-subhead">{blk.text}</div>;
                     const domId = `sutta-p-${activeSutta.num}-${blk.label}`;
                     const isSpeaking = speakingItemId === domId;
@@ -1551,7 +1651,7 @@ export default function App() {
                         style={{ fontSize: `${15.8 * fontScale}px` }}
                         onClick={() => inspectParagraph(activeSutta.num, blk)}
                       >
-                        <span className="inspect-hint">Inspector completo</span>
+                        <span className="inspect-hint">{t(lang, 'notesPaliBtn')}</span>
                         <span className="pnum">{blk.label}.</span>
                         <RichParagraphText
                           text={blk.text}
@@ -1565,6 +1665,101 @@ export default function App() {
                       </div>
                     );
                   })}
+
+                  {/* MODE B: ENGLISH FULL TEXT (BHIKKHU SUJATO · CC0 · 100% OFFLINE) */}
+                  {readingLang === 'en' && (
+                    enLoading || !activeEnSutta ? (
+                      <div className="card-soft" style={{ textAlign: 'center', padding: 28 }}>{t(lang, 'loadingEn')}</div>
+                    ) : (
+                      <div>
+                        {activeEnSutta.sections.map((sec) => {
+                          const domId = `sutta-en-${activeSutta.num}-${sec.sec}`;
+                          const isSpeaking = speakingItemId === domId;
+                          const secNotes = (sec.notes || []).map((ni) => activeEnSutta.notes[ni - 1]).filter(Boolean);
+                          return (
+                            <div
+                              key={sec.sec}
+                              id={domId}
+                              className={`sutta-para ${isSpeaking ? 'speaking' : ''}`}
+                              style={{ fontSize: `${15.8 * fontScale}px` }}
+                              onClick={() => inspectParagraph(activeSutta.num, { label: String(sec.sec), nums: [sec.sec], text: sec.en })}
+                            >
+                              <span className="inspect-hint">Pāli / Translate</span>
+                              <span className="pnum">{sec.sec}.</span>
+                              <span>{sec.en}</span>
+                              {showInlineNotes && secNotes.length > 0 && (
+                                <div style={{ marginTop: 8, padding: '8px 11px', borderRadius: 8, background: 'var(--bg-amber)', borderLeft: '3px solid var(--gold)', fontSize: 12.2, fontFamily: 'var(--font-sans)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+                                  {secNotes.map((sn) => (
+                                    <div key={sn.num} style={{ marginBottom: 4 }}>
+                                      <strong style={{ color: 'var(--gold)' }}>[Sujato n.{sn.num}]</strong> {sn.text}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )
+                  )}
+
+                  {/* MODE C: PARALLEL COMPARATIVE TRANSLATION VIEW (ES + EN + OPTIONAL ROOT PĀLI) */}
+                  {readingLang === 'parallel' && (
+                    enLoading || !activeEnSutta ? (
+                      <div className="card-soft" style={{ textAlign: 'center', padding: 28 }}>{t(lang, 'loadingEn')}</div>
+                    ) : (
+                      <div className="parallel-list">
+                        {(() => {
+                          const esParas = activeSutta.blocks.filter((b) => b.type === 'para');
+                          const enSecs = activeEnSutta.sections || [];
+                          const maxLen = Math.max(esParas.length, enSecs.length);
+                          return Array.from({ length: maxLen }, (_, idx) => {
+                            const esBlk = esParas[idx];
+                            const enSec = enSecs[idx];
+                            const secLabel = esBlk?.label || String(enSec?.sec || idx + 1);
+                            const refText = esBlk?.text || enSec?.en || '';
+                            const refNums = esBlk?.nums || (enSec ? [enSec.sec] : [idx + 1]);
+                            return (
+                              <div
+                                key={idx}
+                                className="parallel-card"
+                                onClick={() => inspectParagraph(activeSutta.num, { label: secLabel, nums: refNums, text: refText })}
+                              >
+                                {showParallelPali && enSec?.pali && (
+                                  <div className="parallel-pali-row">
+                                    <span className="badge-mn" style={{ fontSize: 10, marginRight: 6 }}>PĀLI §{enSec.sec}</span>
+                                    <span>{enSec.pali}</span>
+                                  </div>
+                                )}
+                                <div className="parallel-cols" style={{ fontSize: `${14.6 * fontScale}px` }}>
+                                  <div className="parallel-col">
+                                    <div className="parallel-col-head">ESPAÑOL · §{esBlk?.label || '—'}</div>
+                                    {esBlk ? (
+                                      <RichParagraphText
+                                        text={esBlk.text}
+                                        richText={esBlk.richText}
+                                        mn={activeSutta.num}
+                                        showInlineNotes={showInlineNotes}
+                                        glossaryMap={glossaryMap}
+                                        onClickNote={(mn, nNum, ev) => handleOpenNotePopup(mn, nNum, esBlk, ev)}
+                                        onClickGlossary={handleOpenGlossaryPopup}
+                                      />
+                                    ) : (
+                                      <span style={{ color: 'var(--ink-subtle)', fontSize: 12 }}>—</span>
+                                    )}
+                                  </div>
+                                  <div className="parallel-col">
+                                    <div className="parallel-col-head">ENGLISH (BHIKKHU SUJATO) · §{enSec?.sec || '—'}</div>
+                                    {enSec?.en || <span style={{ color: 'var(--ink-subtle)', fontSize: 12 }}>—</span>}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          });
+                        })()}
+                      </div>
+                    )
+                  )}
                 </div>
               </div>
             </div>
@@ -1617,6 +1812,7 @@ export default function App() {
               chapters={chaptersData}
               paraChapters={paraChaptersData}
               placesById={placesById}
+              lang={lang}
               onClose={() => setInspectorSelection(null)}
               onOpenSutta={openSutta}
               onOpenChapter={openChapter}
@@ -1634,6 +1830,7 @@ export default function App() {
           onActiveIndexChange={handleAudioIndexChange}
           isOpen={audioOpen && audioSession.items.length > 0}
           onClose={() => setAudioOpen(false)}
+          speechLang={activeAudioLang}
         />
       </div>
 

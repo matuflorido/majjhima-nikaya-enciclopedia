@@ -8,7 +8,7 @@ const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
 const GITHUB_OWNER = 'matuflorido';
 const GITHUB_REPO = 'majjhima-nikaya-enciclopedia';
-const BUNDLED_CONTENT_VERSION = '2026.12.25.1';
+const BUNDLED_CONTENT_VERSION = '2026.12.25.2';
 const DEFAULT_CONTENT_MANIFEST_URL =
   'https://majjhima-enciclopedia.web.app/content-bundle/content-manifest.json';
 

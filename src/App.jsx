@@ -114,8 +114,8 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem('mn_local_notes') || '[]'); } catch { return []; }
   });
   const [updaterInfo, setUpdaterInfo] = useState({
-    appVersion: '2.4.0-beta.2',
-    contentVersion: '2026.12.25.1',
+    appVersion: '2.5.0-beta.1',
+    contentVersion: '2026.12.25.2',
     contentSource: 'bundled',
     customManifestUrl: ''
   });

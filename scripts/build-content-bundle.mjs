@@ -37,12 +37,12 @@ fs.mkdirSync(outDir, { recursive: true });
 const bundleFilename = 'majjhima-data.json.gz';
 fs.writeFileSync(path.join(outDir, bundleFilename), gzBuf);
 
-const contentVersion = process.env.CONTENT_VERSION || '2026.12.25.1';
+const contentVersion = process.env.CONTENT_VERSION || '2026.12.25.2';
 const manifest = {
   contentVersion,
   minAppVersion: pkg.version,
   releasedAt: new Date().toISOString().slice(0, 10),
-  notes: 'Base completa Majjhima Nikāya: 152 suttas, 19 capítulos (488 pasajes), 1.422 notas de Bhikkhu Bodhi/MA, 580 términos Pāli y 17 sitios históricos.',
+  notes: 'Atlas histórico-educativo enriquecido: 17 sitios con gobernantes, escala demográfica, comercio, monasterios y 20 tramos de rutas comerciales y monásticas.',
   bundleFile: bundleFilename,
   sizeBytes: gzBuf.length,
   uncompressedBytes: rawJson.length,

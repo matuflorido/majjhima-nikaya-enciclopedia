@@ -1,12 +1,12 @@
 {
-  "contentVersion": "2026.12.25.1",
-  "minAppVersion": "2.4.0-beta.2",
+  "contentVersion": "2026.12.25.2",
+  "minAppVersion": "2.5.0-beta.1",
   "releasedAt": "2026-12-25",
-  "notes": "Base completa Majjhima Nikāya: 152 suttas, 19 capítulos (488 pasajes), 1.422 notas de Bhikkhu Bodhi/MA, 580 términos Pāli y 17 sitios históricos.",
+  "notes": "Atlas histórico-educativo enriquecido: 17 sitios con gobernantes, escala demográfica, comercio, monasterios y 20 tramos de rutas comerciales y monásticas.",
   "bundleFile": "majjhima-data.json.gz",
-  "sizeBytes": 1244894,
-  "uncompressedBytes": 9048465,
-  "sha256": "2e48bf0c8e2bf356c6a641d8f4beb413801b8e0c7f4893acd17fa80910ec79b2",
+  "sizeBytes": 1252399,
+  "uncompressedBytes": 9071003,
+  "sha256": "10353762b8abbc66021685554ef2064c358d762e5587466174c4859d45552288",
   "counts": {
     "suttas": 152,
     "chapters": 19,

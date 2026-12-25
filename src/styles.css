@@ -1099,3 +1099,156 @@ mark {
   background: var(--bg-soft);
   color: var(--ink-muted);
 }
+
+/* ==================== FULL-VIEWPORT EDUCATIONAL ATLAS ==================== */
+.atlas-fullscreen-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.atlas-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+  flex-shrink: 0;
+}
+
+.atlas-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.atlas-main-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.atlas-map-column {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 8px;
+  gap: 8px;
+  background: var(--bg-soft);
+}
+
+.atlas-stage-large {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  background: #E8DEC8;
+  user-select: none;
+}
+
+.atlas-stage-large img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.atlas-leaflet-fill {
+  height: 100% !important;
+  min-height: 460px;
+  flex: 1;
+}
+
+.atlas-legend {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 16;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: rgba(252, 248, 240, 0.94);
+  padding: 5px 11px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: #362C22;
+  border: 1px solid rgba(139, 74, 22, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  pointer-events: none;
+}
+
+.atlas-city-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  flex-shrink: 0;
+}
+
+.atlas-detail-pane {
+  width: 430px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg-elev);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.atlas-detail-header {
+  padding: 14px 18px 12px;
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.atlas-detail-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px 26px;
+}
+
+.edu-fact-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 13px;
+}
+
+.edu-fact-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.2px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  margin-bottom: 5px;
+}
+
+.edu-fact-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.56;
+  color: var(--ink);
+}

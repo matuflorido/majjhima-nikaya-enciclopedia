@@ -3,7 +3,14 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+
+const GITHUB_OWNER = 'matuflorido';
+const GITHUB_REPO = 'majjhima-nikaya-enciclopedia';
+const BUNDLED_CONTENT_VERSION = '2026.12.25.1';
+const DEFAULT_CONTENT_MANIFEST_URL =
+  `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/main/content-bundle/content-manifest.json`;
 
 let mainWindow;
 
@@ -389,6 +396,255 @@ ipcMain.handle('app:openExternal', async (_, url) => {
     return true;
   }
   return false;
+});
+
+// ============ DUAL AUTO-UPDATER (APP RELEASES + EXTERNAL HOT-CONTENT DB) ============
+function parseSemver(ver) {
+  const clean = String(ver || '0.0.0').trim().replace(/^v/i, '');
+  const [core, pre = ''] = clean.split('-', 2);
+  const nums = core.split('.').map((n) => parseInt(n, 10) || 0);
+  while (nums.length < 3) nums.push(0);
+  return { nums, pre };
+}
+
+function compareVersions(a, b) {
+  const va = parseSemver(a);
+  const vb = parseSemver(b);
+  for (let i = 0; i < Math.max(va.nums.length, vb.nums.length); i++) {
+    const da = va.nums[i] || 0;
+    const db = vb.nums[i] || 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  if (!va.pre && vb.pre) return 1;
+  if (va.pre && !vb.pre) return -1;
+  if (va.pre === vb.pre) return 0;
+  return va.pre.localeCompare(vb.pre, undefined, { numeric: true });
+}
+
+function getUpdaterConfig() {
+  const cfgPath = path.join(app.getPath('userData'), 'updater-config.json');
+  try {
+    if (fs.existsSync(cfgPath)) return JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+  } catch (_) {}
+  return {};
+}
+
+function saveUpdaterConfig(nextCfg) {
+  const cfgPath = path.join(app.getPath('userData'), 'updater-config.json');
+  fs.writeFileSync(cfgPath, JSON.stringify(nextCfg, null, 2), 'utf-8');
+}
+
+function getContentCachePaths() {
+  const dir = getCacheDir('content-cache');
+  return {
+    dir,
+    manifestFile: path.join(dir, 'manifest.json'),
+    dataFile: path.join(dir, 'majjhima-data.json')
+  };
+}
+
+function getActiveContentMeta() {
+  const { manifestFile, dataFile } = getContentCachePaths();
+  try {
+    if (fs.existsSync(manifestFile) && fs.existsSync(dataFile)) {
+      const m = JSON.parse(fs.readFileSync(manifestFile, 'utf-8'));
+      if (m.contentVersion && compareVersions(m.contentVersion, BUNDLED_CONTENT_VERSION) > 0) {
+        return { version: m.contentVersion, source: 'cached-update', manifest: m };
+      }
+    }
+  } catch (_) {}
+  return { version: BUNDLED_CONTENT_VERSION, source: 'bundled', manifest: null };
+}
+
+ipcMain.handle('updater:getInfo', async () => {
+  const meta = getActiveContentMeta();
+  const cfg = getUpdaterConfig();
+  return {
+    appVersion: app.getVersion(),
+    contentVersion: meta.version,
+    contentSource: meta.source,
+    bundledContentVersion: BUNDLED_CONTENT_VERSION,
+    platform: process.platform,
+    arch: process.arch,
+    repoUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`,
+    customManifestUrl: cfg.customManifestUrl || ''
+  };
+});
+
+ipcMain.handle('updater:getCachedContent', async () => {
+  const meta = getActiveContentMeta();
+  if (meta.source !== 'cached-update') return { ok: true, hasCached: false };
+  try {
+    const { dataFile } = getContentCachePaths();
+    const data = JSON.parse(fs.readFileSync(dataFile, 'utf-8'));
+    return { ok: true, hasCached: true, manifest: meta.manifest, data };
+  } catch (err) {
+    return { ok: false, hasCached: false, error: err.message };
+  }
+});
+
+ipcMain.handle('updater:setManifestUrl', async (_, url) => {
+  const clean = String(url || '').trim();
+  if (clean && !clean.startsWith('https://')) {
+    return { ok: false, error: 'La URL del manifiesto externo debe comenzar con https://' };
+  }
+  const cfg = getUpdaterConfig();
+  cfg.customManifestUrl = clean;
+  saveUpdaterConfig(cfg);
+  return { ok: true, customManifestUrl: clean };
+});
+
+ipcMain.handle('updater:clearContentCache', async () => {
+  try {
+    const { manifestFile, dataFile } = getContentCachePaths();
+    if (fs.existsSync(manifestFile)) fs.unlinkSync(manifestFile);
+    if (fs.existsSync(dataFile)) fs.unlinkSync(dataFile);
+    return { ok: true, contentVersion: BUNDLED_CONTENT_VERSION };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('updater:checkAll', async () => {
+  const currentApp = app.getVersion();
+  const contentMeta = getActiveContentMeta();
+  const cfg = getUpdaterConfig();
+  const manifestUrl = cfg.customManifestUrl || DEFAULT_CONTENT_MANIFEST_URL;
+
+  // 1) Check GitHub Releases for app updates
+  const checkAppPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=10`, {
+        signal: controller.signal,
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'User-Agent': `MajjhimaEnciclopedia/${currentApp}`
+        }
+      });
+      clearTimeout(t);
+      if (!res.ok) return { ok: false, hasUpdate: false, error: `GitHub HTTP ${res.status}` };
+      const releases = (await res.json()).filter((r) => !r.draft && r.tag_name);
+      if (!releases.length) return { ok: true, hasUpdate: false, latestTag: `v${currentApp}` };
+
+      // Sort by semantic version descending
+      releases.sort((a, b) => compareVersions(b.tag_name, a.tag_name));
+      const latest = releases[0];
+      const hasUpdate = compareVersions(latest.tag_name, currentApp) > 0;
+      const assets = latest.assets || [];
+      const isMac = process.platform === 'darwin';
+      const isWin = process.platform === 'win32';
+      const matched = assets.find((a) =>
+        isMac ? /\.dmg$/i.test(a.name) : isWin ? /\.exe$/i.test(a.name) : false
+      );
+      return {
+        ok: true,
+        hasUpdate,
+        currentVersion: currentApp,
+        latestTag: latest.tag_name,
+        releaseUrl: latest.html_url,
+        publishedAt: latest.published_at
+          ? new Date(latest.published_at).toLocaleDateString('es-AR', { year: 'numeric', month: 'short', day: 'numeric' })
+          : '',
+        installerUrl: matched?.browser_download_url || latest.html_url,
+        installerLabel: isMac ? 'para macOS (.dmg)' : isWin ? 'para Windows (.exe)' : 'desde GitHub',
+        notes: (latest.body || '').slice(0, 600)
+      };
+    } catch (err) {
+      return { ok: false, hasUpdate: false, error: err.name === 'AbortError' ? 'Sin conexión (tiempo agotado)' : err.message };
+    }
+  })();
+
+  // 2) Check external content manifest (GitHub CDN or Firebase Storage/Hosting)
+  const checkContentPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 8000);
+      const cacheBust = manifestUrl.includes('?') ? `&_t=${Date.now()}` : `?_t=${Date.now()}`;
+      const res = await fetch(`${manifestUrl}${cacheBust}`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': `MajjhimaEnciclopedia/${currentApp}` }
+      });
+      clearTimeout(t);
+      if (res.status === 404) {
+        return { ok: true, hasUpdate: false, localVersion: contentMeta.version, error: 'Paquete remoto aún no publicado' };
+      }
+      if (!res.ok) return { ok: false, hasUpdate: false, error: `HTTP ${res.status}` };
+      const remote = await res.json();
+      const hasUpdate = Boolean(remote.contentVersion && compareVersions(remote.contentVersion, contentMeta.version) > 0);
+      return {
+        ok: true,
+        hasUpdate,
+        localVersion: contentMeta.version,
+        remoteVersion: remote.contentVersion,
+        sizeBytes: remote.sizeBytes || 0,
+        notes: remote.notes || '',
+        manifestUrl,
+        manifest: remote
+      };
+    } catch (err) {
+      return { ok: false, hasUpdate: false, localVersion: contentMeta.version, error: err.name === 'AbortError' ? 'Sin conexión' : err.message };
+    }
+  })();
+
+  const [appUpdate, contentUpdate] = await Promise.all([checkAppPromise, checkContentPromise]);
+  return {
+    ok: true,
+    checkedAt: new Date().toISOString(),
+    appUpdate,
+    contentUpdate
+  };
+});
+
+ipcMain.handle('updater:applyContentUpdate', async (_, { manifestUrl, manifest } = {}) => {
+  try {
+    const cfg = getUpdaterConfig();
+    const activeManifestUrl = manifestUrl || cfg.customManifestUrl || DEFAULT_CONTENT_MANIFEST_URL;
+    let remoteManifest = manifest;
+
+    if (!remoteManifest) {
+      const mRes = await fetch(`${activeManifestUrl}?_t=${Date.now()}`);
+      if (!mRes.ok) return { ok: false, error: `No se pudo leer el manifiesto (HTTP ${mRes.status})` };
+      remoteManifest = await mRes.json();
+    }
+
+    const bundleRef = remoteManifest.bundleUrl || remoteManifest.bundleFile || 'majjhima-data.json.gz';
+    const downloadUrl = bundleRef.startsWith('https://')
+      ? bundleRef
+      : new URL(bundleRef, activeManifestUrl).toString();
+
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 45000);
+    const res = await fetch(downloadUrl, { signal: controller.signal });
+    clearTimeout(t);
+    if (!res.ok) return { ok: false, error: `Error descargando paquete de datos (HTTP ${res.status})` };
+
+    const gzBuf = Buffer.from(await res.arrayBuffer());
+
+    // Integrity check via SHA-256
+    if (remoteManifest.sha256) {
+      const actualHash = crypto.createHash('sha256').update(gzBuf).digest('hex');
+      if (actualHash.toLowerCase() !== String(remoteManifest.sha256).toLowerCase()) {
+        return { ok: false, error: 'Error de integridad SHA-256: el archivo descargado no coincide con el manifiesto.' };
+      }
+    }
+
+    const rawBuf = bundleRef.endsWith('.gz') ? zlib.gunzipSync(gzBuf) : gzBuf;
+    const parsed = JSON.parse(rawBuf.toString('utf-8'));
+
+    if (!Array.isArray(parsed.suttas) || !Array.isArray(parsed.chapters) || !parsed.notes) {
+      return { ok: false, error: 'El paquete descargado no tiene la estructura esperada de la enciclopedia.' };
+    }
+
+    const { manifestFile, dataFile } = getContentCachePaths();
+    fs.writeFileSync(dataFile, JSON.stringify(parsed), 'utf-8');
+    fs.writeFileSync(manifestFile, JSON.stringify(remoteManifest, null, 2), 'utf-8');
+
+    return { ok: true, manifest: remoteManifest, data: parsed };
+  } catch (err) {
+    return { ok: false, error: `No se pudo aplicar la actualización de contenidos: ${err.message}` };
+  }
 });
 
 app.whenReady().then(() => {

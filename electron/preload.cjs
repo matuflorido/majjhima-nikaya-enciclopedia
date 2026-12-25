@@ -7,5 +7,11 @@ contextBridge.exposeInMainWorld('theravadaAPI', {
   searchOnline: (query) => ipcRenderer.invoke('theravada:searchOnline', query),
   synthesizeSpeech: (payload) => ipcRenderer.invoke('tts:synthesize', payload),
   getElevenInfo: (key) => ipcRenderer.invoke('tts:getElevenInfo', key),
-  openExternal: (url) => ipcRenderer.invoke('app:openExternal', url)
+  openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
+  getUpdaterInfo: () => ipcRenderer.invoke('updater:getInfo'),
+  getCachedContent: () => ipcRenderer.invoke('updater:getCachedContent'),
+  checkUpdates: () => ipcRenderer.invoke('updater:checkAll'),
+  applyContentUpdate: (payload) => ipcRenderer.invoke('updater:applyContentUpdate', payload),
+  setManifestUrl: (url) => ipcRenderer.invoke('updater:setManifestUrl', url),
+  clearContentCache: () => ipcRenderer.invoke('updater:clearContentCache')
 });

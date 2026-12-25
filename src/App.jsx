@@ -5,13 +5,13 @@ import {
   ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle
 } from 'lucide-react';
 
-import suttasData from './data/suttas.json';
-import notesData from './data/notes.json';
-import chaptersData from './data/chapters.json';
-import axesData from './data/axes.json';
-import placesData from './data/places.json';
-import glossaryData from './data/glossary.json';
-import paraChaptersData from './data/para_chapters.json';
+import bundledSuttas from './data/suttas.json';
+import bundledNotes from './data/notes.json';
+import bundledChapters from './data/chapters.json';
+import bundledAxes from './data/axes.json';
+import bundledPlaces from './data/places.json';
+import bundledGlossary from './data/glossary.json';
+import bundledParaChapters from './data/para_chapters.json';
 
 import {
   buildParagraphIndex,
@@ -26,6 +26,8 @@ import IllustrationsView, { SUTTA_ILLUSTRATIONS, CHAPTER_ILLUSTRATIONS } from '.
 import GlossaryView from './components/GlossaryView';
 import AudioReaderBar from './components/AudioReaderBar';
 import RichParagraphText from './components/RichParagraphText';
+import SplashScreen from './components/SplashScreen';
+import UpdateModal from './components/UpdateModal';
 
 const QUICK_TOPICS = [
   'no yo',
@@ -87,6 +89,42 @@ export default function App() {
   // Inline Comment / Glossary Floating Pop-up state
   const [popup, setPopup] = useState(null); // { kind: 'note'|'glossary', x, y, mn?, note?, entry?, paraBlk? }
 
+  // Splash screen & Dual Auto-Updater state
+  const [showSplash, setShowSplash] = useState(true);
+  const [splashStatus, setSplashStatus] = useState('Cargando enciclopedia…');
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updaterInfo, setUpdaterInfo] = useState({
+    appVersion: '2.4.0-beta.1',
+    contentVersion: '2026.12.25.1',
+    contentSource: 'bundled',
+    customManifestUrl: ''
+  });
+  const [updateCheck, setUpdateCheck] = useState(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [applyingContent, setApplyingContent] = useState(false);
+  const [updateStatusMsg, setUpdateStatusMsg] = useState(null);
+
+  // Hot-updatable datasets (start immediately with bundled offline JSONs)
+  const [dataset, setDataset] = useState(() => ({
+    suttas: bundledSuttas,
+    notes: bundledNotes,
+    chapters: bundledChapters,
+    axes: bundledAxes,
+    places: bundledPlaces,
+    glossary: bundledGlossary,
+    paraChapters: bundledParaChapters
+  }));
+
+  const {
+    suttas: suttasData,
+    notes: notesData,
+    chapters: chaptersData,
+    axes: axesData,
+    places: placesData,
+    glossary: glossaryData,
+    paraChapters: paraChaptersData
+  } = dataset;
+
   // Audio Reader state
   const [audioOpen, setAudioOpen] = useState(false);
   const [audioIndex, setAudioIndex] = useState(0);
@@ -96,29 +134,186 @@ export default function App() {
   }, [dark]);
 
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') setPopup(null); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setPopup(null);
+        setUpdateModalOpen(false);
+      }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Load any hot-updated local content cache & run silent non-blocking update check on startup
+  useEffect(() => {
+    let cancelled = false;
+    async function initUpdater() {
+      const api = window.theravadaAPI;
+      if (!api?.getUpdaterInfo) {
+        setSplashStatus('Modo local listo');
+        return;
+      }
+      try {
+        const [info, cached] = await Promise.all([
+          api.getUpdaterInfo(),
+          api.getCachedContent()
+        ]);
+        if (cancelled) return;
+        if (info) setUpdaterInfo(info);
+        if (cached?.ok && cached.hasCached && cached.data) {
+          setDataset({
+            suttas: cached.data.suttas || bundledSuttas,
+            notes: cached.data.notes || bundledNotes,
+            chapters: cached.data.chapters || bundledChapters,
+            axes: cached.data.axes || bundledAxes,
+            places: cached.data.places || bundledPlaces,
+            glossary: cached.data.glossary || bundledGlossary,
+            paraChapters: cached.data.paraChapters || bundledParaChapters
+          });
+        }
+        setSplashStatus('Verificando actualizaciones…');
+        const res = await api.checkUpdates();
+        if (cancelled) return;
+        setUpdateCheck(res);
+        if (res?.appUpdate?.hasUpdate || res?.contentUpdate?.hasUpdate) {
+          setSplashStatus('Actualización disponible');
+        } else {
+          setSplashStatus('Base de datos al día');
+        }
+      } catch (_) {
+        if (!cancelled) setSplashStatus('Modo offline listo');
+      }
+    }
+    initUpdater();
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleCheckUpdatesNow = async () => {
+    const api = window.theravadaAPI;
+    if (!api?.checkUpdates) return;
+    setCheckingUpdates(true);
+    setUpdateStatusMsg(null);
+    try {
+      const [info, res] = await Promise.all([api.getUpdaterInfo(), api.checkUpdates()]);
+      if (info) setUpdaterInfo(info);
+      setUpdateCheck(res);
+      if (res?.appUpdate?.hasUpdate || res?.contentUpdate?.hasUpdate) {
+        setUpdateStatusMsg({ type: 'ok', text: 'Se encontraron actualizaciones disponibles.' });
+      } else {
+        setUpdateStatusMsg({ type: 'ok', text: 'Todo está al día (programa y base de contenidos).' });
+      }
+    } catch (err) {
+      setUpdateStatusMsg({ type: 'error', text: `No se pudo verificar: ${err.message}` });
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleApplyContentUpdate = async () => {
+    const api = window.theravadaAPI;
+    if (!api?.applyContentUpdate) return;
+    setApplyingContent(true);
+    setUpdateStatusMsg(null);
+    try {
+      const cu = updateCheck?.contentUpdate;
+      const res = await api.applyContentUpdate({
+        manifestUrl: cu?.manifestUrl,
+        manifest: cu?.manifest
+      });
+      if (!res?.ok) {
+        setUpdateStatusMsg({ type: 'error', text: res?.error || 'Error aplicando actualización.' });
+      } else {
+        if (res.data) {
+          setDataset({
+            suttas: res.data.suttas || bundledSuttas,
+            notes: res.data.notes || bundledNotes,
+            chapters: res.data.chapters || bundledChapters,
+            axes: res.data.axes || bundledAxes,
+            places: res.data.places || bundledPlaces,
+            glossary: res.data.glossary || bundledGlossary,
+            paraChapters: res.data.paraChapters || bundledParaChapters
+          });
+        }
+        const [info, freshCheck] = await Promise.all([api.getUpdaterInfo(), api.checkUpdates()]);
+        if (info) setUpdaterInfo(info);
+        setUpdateCheck(freshCheck);
+        setUpdateStatusMsg({
+          type: 'ok',
+          text: `Contenidos actualizados a v${res.manifest?.contentVersion || ''} en caliente (guardados para uso offline).`
+        });
+      }
+    } catch (err) {
+      setUpdateStatusMsg({ type: 'error', text: err.message });
+    } finally {
+      setApplyingContent(false);
+    }
+  };
+
+  const handleClearContentCache = async () => {
+    const api = window.theravadaAPI;
+    if (!api?.clearContentCache) return;
+    const res = await api.clearContentCache();
+    if (res?.ok) {
+      setDataset({
+        suttas: bundledSuttas,
+        notes: bundledNotes,
+        chapters: bundledChapters,
+        axes: bundledAxes,
+        places: bundledPlaces,
+        glossary: bundledGlossary,
+        paraChapters: bundledParaChapters
+      });
+      const info = await api.getUpdaterInfo();
+      if (info) setUpdaterInfo(info);
+      setUpdateStatusMsg({ type: 'ok', text: 'Se restauró la base de datos integrada del instalador.' });
+    }
+  };
+
+  const handleSaveManifestUrl = async (url) => {
+    const api = window.theravadaAPI;
+    if (!api?.setManifestUrl) return;
+    const res = await api.setManifestUrl(url);
+    if (!res?.ok) {
+      setUpdateStatusMsg({ type: 'error', text: res?.error || 'URL inválida.' });
+      return;
+    }
+    const info = await api.getUpdaterInfo();
+    if (info) setUpdaterInfo(info);
+    setUpdateStatusMsg({
+      type: 'ok',
+      text: url ? 'Origen externo personalizado guardado. Buscando novedades…' : 'Restaurado origen oficial en GitHub.'
+    });
+    handleCheckUpdatesNow();
+  };
+
+  const hasAnyUpdate = Boolean(updateCheck?.appUpdate?.hasUpdate || updateCheck?.contentUpdate?.hasUpdate);
+
+  const datasetCounts = useMemo(() => ({
+    suttas: suttasData.length,
+    chapters: chaptersData.length,
+    notes: Object.values(notesData).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0),
+    glossary: glossaryData.length,
+    places: placesData.length
+  }), [suttasData, chaptersData, notesData, glossaryData, placesData]);
 
   // Fast lookups
   const suttasById = useMemo(() => {
     const map = {};
     suttasData.forEach((s) => { map[s.num] = s; });
     return map;
-  }, []);
+  }, [suttasData]);
 
   const placesById = useMemo(() => {
     const map = {};
     placesData.forEach((p) => { map[p.id] = p; });
     return map;
-  }, []);
+  }, [placesData]);
 
   const axesById = useMemo(() => {
     const map = {};
     axesData.forEach((a) => { map[a.id] = a; });
     return map;
-  }, []);
+  }, [axesData]);
 
   const glossaryMap = useMemo(() => {
     const map = {};
@@ -127,9 +322,9 @@ export default function App() {
       if (k && !map[k]) map[k] = g;
     });
     return map;
-  }, []);
+  }, [glossaryData]);
 
-  const paraIndex = useMemo(() => buildParagraphIndex(suttasData), []);
+  const paraIndex = useMemo(() => buildParagraphIndex(suttasData), [suttasData]);
 
   // Intelligent Search calculations
   const conceptGuide = useMemo(() => findConceptGuide(searchQuery), [searchQuery]);
@@ -178,7 +373,7 @@ export default function App() {
       .slice(0, 4)
       .map(([cid, cnt]) => ({ ch: chaptersData.find((c) => c.num === Number(cid)), cnt }))
       .filter((x) => x.ch);
-  }, [searchResults.results]);
+  }, [searchResults.results, paraChaptersData, chaptersData]);
 
   const activeChapter = chaptersData.find((c) => c.num === activeChapterNum) || chaptersData[0];
   const activeSutta = suttasById[activeSuttaNum] || suttasData[0];
@@ -306,7 +501,7 @@ export default function App() {
         normalizeText(s.es).includes(q) ||
         normalizeText(s.summary).includes(q)
     );
-  }, [libraryFilter]);
+  }, [libraryFilter, suttasData]);
 
   const speakingItemId = audioOpen ? audioSession.items[audioIndex]?.id : null;
   const suttaIllustration = SUTTA_ILLUSTRATIONS[activeSutta?.num];
@@ -358,7 +553,14 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <span>v2.3.0-beta.2</span>
+          <button
+            className="version-pill-btn"
+            onClick={() => setUpdateModalOpen(true)}
+            title="Actualizaciones del programa y base de datos externa"
+          >
+            {hasAnyUpdate && <span className="update-dot" />}
+            <span>v{updaterInfo.appVersion}</span>
+          </button>
           <div style={{ display: 'flex', gap: 4 }}>
             <button className="btn btn-ghost" style={{ padding: '3px 6px', fontSize: 11 }} onClick={() => setFontScale((s) => Math.max(0.85, +(s - 0.08).toFixed(2)))} title="Reducir texto">A-</button>
             <button className="btn btn-ghost" style={{ padding: '3px 6px', fontSize: 11 }} onClick={() => setFontScale((s) => Math.min(1.3, +(s + 0.08).toFixed(2)))} title="Aumentar texto">A+</button>
@@ -1199,6 +1401,33 @@ export default function App() {
           </div>
         </>
       )}
+      {/* ================= OPTION 1 DHAMMACAKKA SPLASH SCREEN ================= */}
+      <SplashScreen
+        visible={showSplash}
+        version={updaterInfo.appVersion}
+        statusText={splashStatus}
+        onFinish={() => setShowSplash(false)}
+      />
+
+      {/* ================= UPDATES & EXTERNAL DB MODAL ================= */}
+      <UpdateModal
+        isOpen={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        updaterInfo={updaterInfo}
+        checkResult={updateCheck}
+        checking={checkingUpdates}
+        applyingContent={applyingContent}
+        statusMsg={updateStatusMsg}
+        datasetCounts={datasetCounts}
+        onCheckNow={handleCheckUpdatesNow}
+        onApplyContent={handleApplyContentUpdate}
+        onClearContentCache={handleClearContentCache}
+        onSaveManifestUrl={handleSaveManifestUrl}
+        onReplaySplash={() => {
+          setSplashStatus('Base de datos al día');
+          setShowSplash(true);
+        }}
+      />
     </div>
   );
 }

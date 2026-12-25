@@ -393,6 +393,7 @@ html, body, #root {
   font-weight: 700;
   color: var(--accent);
   margin-right: 7px;
+  user-select: none;
 }
 
 .sutta-para .inspect-hint {
@@ -408,6 +409,7 @@ html, body, #root {
   opacity: 0;
   transition: opacity 0.15s;
   margin-left: 10px;
+  user-select: none;
 }
 
 .sutta-para:hover .inspect-hint,
@@ -737,6 +739,7 @@ mark {
   color: var(--gold);
   cursor: pointer;
   line-height: 1;
+  user-select: none;
   transition: transform 0.12s, background 0.12s, color 0.12s;
 }
 
@@ -1367,4 +1370,308 @@ mark {
   text-transform: uppercase;
   color: var(--gold);
   margin-bottom: 6px;
+  user-select: none;
+}
+
+/* ==================== PERSONAL BOOK HIGHLIGHTS, BOOKMARKS & MARGIN NOTES ==================== */
+.user-hl {
+  padding: 1px 3px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: filter 0.14s, box-shadow 0.14s;
+  color: inherit;
+}
+
+.user-hl:hover {
+  filter: brightness(0.95);
+  box-shadow: 0 1px 0 1px rgba(139, 98, 22, 0.25);
+}
+
+.user-hl-gold {
+  background: rgba(235, 194, 88, 0.42);
+  border-bottom: 2px solid rgba(201, 146, 36, 0.65);
+}
+
+.user-hl-sage {
+  background: rgba(126, 184, 148, 0.36);
+  border-bottom: 2px solid rgba(46, 125, 86, 0.55);
+}
+
+.user-hl-rose {
+  background: rgba(226, 144, 130, 0.36);
+  border-bottom: 2px solid rgba(186, 84, 68, 0.55);
+}
+
+.user-hl-sky {
+  background: rgba(130, 180, 218, 0.36);
+  border-bottom: 2px solid rgba(58, 122, 174, 0.55);
+}
+
+[data-theme="dark"] .user-hl-gold {
+  background: rgba(226, 176, 62, 0.28);
+  border-bottom-color: rgba(235, 194, 88, 0.72);
+}
+
+[data-theme="dark"] .user-hl-sage {
+  background: rgba(102, 178, 132, 0.26);
+  border-bottom-color: rgba(132, 206, 162, 0.65);
+}
+
+[data-theme="dark"] .user-hl-rose {
+  background: rgba(218, 122, 108, 0.28);
+  border-bottom-color: rgba(236, 148, 134, 0.68);
+}
+
+[data-theme="dark"] .user-hl-sky {
+  background: rgba(102, 164, 212, 0.28);
+  border-bottom-color: rgba(138, 194, 236, 0.68);
+}
+
+.hl-note-dot {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 800;
+  margin-left: 3px;
+  vertical-align: super;
+  color: var(--accent);
+  user-select: none;
+}
+
+/* Floating Kindle-style Selection Toolbar */
+.selection-toolbar {
+  position: fixed;
+  z-index: 120;
+  transform: translate(-50%, -100%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: #17372B;
+  color: #F6ECD4;
+  border: 1px solid rgba(218, 174, 84, 0.55);
+  box-shadow: 0 10px 28px rgba(10, 18, 14, 0.36);
+  user-select: none;
+  animation: toolbarPop 0.14s ease-out;
+}
+
+@keyframes toolbarPop {
+  from { opacity: 0; transform: translate(-50%, -88%) scale(0.95); }
+  to   { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+}
+
+.selection-toolbar-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hl-swatch-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+
+.hl-swatch-btn:hover {
+  transform: scale(1.16);
+}
+
+.hl-swatch-btn.active {
+  box-shadow: 0 0 0 2px var(--accent);
+  transform: scale(1.12);
+}
+
+.hl-swatch-mini {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s;
+}
+
+.hl-swatch-mini.active {
+  box-shadow: 0 0 0 2px var(--accent);
+  transform: scale(1.15);
+}
+
+.selection-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(244, 225, 180, 0.28);
+  margin: 0 2px;
+}
+
+.selection-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: #F6ECD4;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.selection-toolbar-btn:hover {
+  background: rgba(218, 174, 84, 0.34);
+}
+
+.selection-toolbar-close {
+  border: none;
+  background: transparent;
+  color: rgba(246, 236, 212, 0.72);
+  padding: 3px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+.selection-toolbar-close:hover {
+  color: #FFF;
+}
+
+/* Highlight Quote Preview inside Editor & Study Card */
+.hl-quote-preview {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  border-bottom: none;
+}
+
+.hl-border-gold { border-left: 4px solid #D4A44E !important; }
+.hl-border-sage { border-left: 4px solid #4A8F6B !important; }
+.hl-border-rose { border-left: 4px solid #C86A5B !important; }
+.hl-border-sky  { border-left: 4px solid #4C87B8 !important; }
+
+/* Paragraph Floating Quick Actions (Bookmark, Note, Inspector) */
+.para-actions {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 10px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  user-select: none;
+}
+
+.sutta-para:hover .para-actions,
+.sutta-para.selected .para-actions,
+.sutta-para.has-user-marks .para-actions {
+  opacity: 1;
+}
+
+.para-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--ink-muted);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-family: var(--font-sans);
+  font-size: 10.8px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.para-act-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--bg-tint);
+}
+
+.para-act-btn.active {
+  background: var(--gold-light);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.sutta-para.bookmarked {
+  border-left-color: var(--gold);
+  background: rgba(212, 164, 78, 0.06);
+}
+
+@keyframes jumpPulse {
+  0%   { background: rgba(212, 164, 78, 0.38); }
+  100% { background: transparent; }
+}
+
+.sutta-para.jump-flash {
+  animation: jumpPulse 2.2s ease-out;
+}
+
+/* Inline Margin Notes Box Underneath Paragraphs */
+.para-margin-box {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-sans);
+  user-select: text;
+}
+
+.para-margin-note {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-size: 12.6px;
+  line-height: 1.5;
+}
+
+.para-margin-note-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.2px;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+
+.para-margin-note-body {
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.para-margin-composer {
+  background: var(--bg-elev);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.sutta-mark-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: var(--gold-light);
+  color: var(--gold);
+  margin-left: auto;
+  flex-shrink: 0;
 }

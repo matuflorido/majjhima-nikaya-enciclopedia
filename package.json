@@ -1,6 +1,6 @@
 {
   "name": "majjhima-nikaya-enciclopedia",
-  "version": "2.6.0-beta.2",
+  "version": "2.6.0-beta.3",
   "description": "Enciclopedia Theravāda Interactiva del Majjhima Nikāya (Edición Beta)",
   "author": "Matías Florido",
   "main": "electron/main.cjs",

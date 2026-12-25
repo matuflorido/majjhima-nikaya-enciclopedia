@@ -37,6 +37,20 @@ rules_version = '2';
 //   - createdAt: timestamp (required, immutable on update) - Note creation timestamp
 //   - updatedAt: timestamp (required) - Last edit timestamp
 //
+// Collection: users/{uid}/highlights
+// Document ID: {hlId}
+// Access: Owner-only read, create, update, delete
+// Fields:
+//   - mn: int (required, 1..152) - Sutta number
+//   - label: string (required, size 1..40) - Paragraph section label (e.g. "14")
+//   - lang: string (required, enum: ['es', 'en']) - Language of highlighted passage
+//   - suttaTitle: string (required, size 1..220) - Display title of the sutta
+//   - quote: string (required, size 1..2000) - Highlighted exact phrase or word
+//   - color: string (required, enum: ['gold', 'sage', 'rose', 'sky']) - Highlighter color
+//   - note: string | null (optional, size 0..4000) - Optional personal note attached to the highlight
+//   - createdAt: timestamp (required, immutable on update) - Highlight creation timestamp
+//   - updatedAt: timestamp (required) - Last edit timestamp
+//
 // Collection: feedback
 // Document ID: {docId}
 // Access: Authenticated create-only (uid == request.auth.uid); read, update, delete denied
@@ -198,6 +212,41 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidHighlight(data) {
+      return hasOnlyAllowedFields([
+          'mn',
+          'label',
+          'lang',
+          'suttaTitle',
+          'quote',
+          'color',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'mn',
+          'label',
+          'lang',
+          'suttaTitle',
+          'quote',
+          'color',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidInt(data.mn, 1, 152) &&
+        isValidString(data.label, 1, 40) &&
+        data.lang is string &&
+        data.lang in ['es', 'en'] &&
+        isValidString(data.suttaTitle, 1, 220) &&
+        isValidString(data.quote, 1, 2000) &&
+        data.color is string &&
+        data.color in ['gold', 'sage', 'rose', 'sky'] &&
+        isOptionalNullableString(data, 'note', 0, 4000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidFeedback(data) {
       return hasOnlyAllowedFields([
           'uid',
@@ -248,6 +297,16 @@ service cloud.firestore {
         allow create: if isOwner(uid) && isValidNote(request.resource.data);
         allow update: if isOwner(uid) &&
           isValidNote(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(uid);
+      }
+
+      // User text highlights & inline annotations
+      match /highlights/{hlId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidHighlight(request.resource.data);
+        allow update: if isOwner(uid) &&
+          isValidHighlight(request.resource.data) &&
           areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if isOwner(uid);
       }

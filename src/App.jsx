@@ -2,7 +2,8 @@ import React, { useMemo, useState, useEffect } from 'react';
 import {
   Home, Search, Layers, BookOpen, MapPin, Image as ImageIcon, BookA,
   Moon, Sun, Sparkles, ArrowRight, Filter, Compass, Volume2,
-  ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle, Bookmark
+  ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle, Bookmark,
+  Highlighter, StickyNote
 } from 'lucide-react';
 
 import bundledSuttas from './data/suttas.json';
@@ -28,6 +29,11 @@ import IllustrationsView, { SUTTA_ILLUSTRATIONS, CHAPTER_ILLUSTRATIONS } from '.
 import GlossaryView from './components/GlossaryView';
 import AudioReaderBar from './components/AudioReaderBar';
 import RichParagraphText from './components/RichParagraphText';
+import {
+  SelectionHighlighterBar,
+  HighlightEditorPopup,
+  ParagraphMarginNotes
+} from './components/BookAnnotations';
 import SplashScreen from './components/SplashScreen';
 import UpdateModal from './components/UpdateModal';
 import StudyCloudView from './components/StudyCloudView';
@@ -39,7 +45,11 @@ import {
   subscribeNotesCloud,
   addNoteCloud,
   updateNoteCloud,
-  deleteNoteCloud
+  deleteNoteCloud,
+  subscribeHighlightsCloud,
+  addHighlightCloud,
+  updateHighlightCloud,
+  deleteHighlightCloud
 } from './services/firebaseClient';
 
 const QUICK_TOPICS = [
@@ -95,6 +105,7 @@ export default function App() {
   const [dark, setDark] = useState(false);
   const [fontScale, setFontScale] = useState(1);
   const [showInlineNotes, setShowInlineNotes] = useState(true);
+  const [showMyMarks, setShowMyMarks] = useState(true);
 
   // Bilingual ES / EN UI + Sutta Reading Mode ('es' | 'en' | 'parallel') + Offline Sujato English Corpus
   const [lang, setLang] = useState(() => localStorage.getItem('mn_ui_lang') || 'es');
@@ -123,13 +134,22 @@ export default function App() {
   // Inline Comment / Glossary Floating Pop-up state
   const [popup, setPopup] = useState(null); // { kind: 'note'|'glossary', x, y, mn?, note?, entry?, paraBlk? }
 
+  // Personal Book Annotations (Highlights, Floating Selection Toolbar, Margin Notes, Jump Flash)
+  const [selectionBar, setSelectionBar] = useState(null);
+  const [highlightPopup, setHighlightPopup] = useState(null);
+  const [openNoteComposerKey, setOpenNoteComposerKey] = useState(null);
+  const [jumpFlashKey, setJumpFlashKey] = useState(null);
+
   // Splash screen & Dual Auto-Updater state
   const [showSplash, setShowSplash] = useState(true);
   const [splashStatus, setSplashStatus] = useState('Cargando enciclopedia…');
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
-  // Firebase Auth + Personal Study (Favorites & Notes — Cloud Sync + Local Offline Fallback)
+  // Firebase Auth + Personal Study (Highlights, Favorites & Notes — Cloud Sync + Local Offline Fallback)
   const [firebaseUser, setFirebaseUser] = useState(null);
+  const [highlights, setHighlights] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('mn_local_highlights') || '[]'); } catch { return []; }
+  });
   const [favorites, setFavorites] = useState(() => {
     try { return JSON.parse(localStorage.getItem('mn_local_favorites') || '[]'); } catch { return []; }
   });
@@ -137,7 +157,7 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem('mn_local_notes') || '[]'); } catch { return []; }
   });
   const [updaterInfo, setUpdaterInfo] = useState({
-    appVersion: '2.6.0-beta.2',
+    appVersion: '2.6.0-beta.3',
     contentVersion: '2026.12.25.2',
     contentSource: 'bundled',
     customManifestUrl: ''
@@ -210,11 +230,21 @@ export default function App() {
     const onKey = (e) => {
       if (e.key === 'Escape') {
         setPopup(null);
+        setSelectionBar(null);
+        setHighlightPopup(null);
         setUpdateModalOpen(false);
       }
     };
+    const onClearSel = () => {
+      const sel = window.getSelection()?.toString().trim();
+      if (!sel) setSelectionBar(null);
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    document.addEventListener('selectionchange', onClearSel);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('selectionchange', onClearSel);
+    };
   }, []);
 
   // Subscribe to Firebase Auth state
@@ -226,18 +256,21 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Sync Favorites & Personal Notes with Firestore when signed in (non-anonymous), or persist locally
+  // Sync Highlights, Favorites & Personal Notes with Firestore when signed in (non-anonymous), or persist locally
   useEffect(() => {
     if (!firebaseUser || firebaseUser.isAnonymous) {
       try {
+        setHighlights(JSON.parse(localStorage.getItem('mn_local_highlights') || '[]'));
         setFavorites(JSON.parse(localStorage.getItem('mn_local_favorites') || '[]'));
         setPersonalNotes(JSON.parse(localStorage.getItem('mn_local_notes') || '[]'));
       } catch (_) {}
       return;
     }
+    const unsubHl = subscribeHighlightsCloud(firebaseUser.uid, (items) => setHighlights(items));
     const unsubFav = subscribeFavorites(firebaseUser.uid, (items) => setFavorites(items));
     const unsubNotes = subscribeNotesCloud(firebaseUser.uid, (items) => setPersonalNotes(items));
     return () => {
+      unsubHl?.();
       unsubFav?.();
       unsubNotes?.();
     };
@@ -298,6 +331,44 @@ export default function App() {
       const next = personalNotes.filter((n) => n.id !== noteId);
       setPersonalNotes(next);
       try { localStorage.setItem('mn_local_notes', JSON.stringify(next)); } catch (_) {}
+    }
+  };
+
+  const handleAddHighlight = async (payload) => {
+    if (isCloudAccount) {
+      const newId = await addHighlightCloud(firebaseUser.uid, payload);
+      return { id: newId, ...payload, createdAtMs: Date.now(), updatedAtMs: Date.now() };
+    }
+    const created = {
+      id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      ...payload,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now()
+    };
+    const next = [created, ...highlights];
+    setHighlights(next);
+    try { localStorage.setItem('mn_local_highlights', JSON.stringify(next)); } catch (_) {}
+    return created;
+  };
+
+  const handleUpdateHighlight = async (hlId, payload) => {
+    if (isCloudAccount) {
+      const existing = highlights.find((h) => h.id === hlId);
+      await updateHighlightCloud(firebaseUser.uid, hlId, { ...payload, createdAt: existing?.createdAt });
+    } else {
+      const next = highlights.map((h) => (h.id === hlId ? { ...h, ...payload, updatedAtMs: Date.now() } : h));
+      setHighlights(next);
+      try { localStorage.setItem('mn_local_highlights', JSON.stringify(next)); } catch (_) {}
+    }
+  };
+
+  const handleDeleteHighlight = async (hlId) => {
+    if (isCloudAccount) {
+      await deleteHighlightCloud(firebaseUser.uid, hlId);
+    } else {
+      const next = highlights.filter((h) => h.id !== hlId);
+      setHighlights(next);
+      try { localStorage.setItem('mn_local_highlights', JSON.stringify(next)); } catch (_) {}
     }
   };
 
@@ -679,11 +750,55 @@ export default function App() {
     }
   };
 
+  // Personal Book fast lookup maps (Highlights, Margin Notes, Bookmarked Paragraphs, Per-Sutta Mark Counts)
+  const highlightsByPara = useMemo(() => {
+    const map = {};
+    highlights.forEach((h) => {
+      const k = `${h.mn}:${h.label}:${h.lang || 'es'}`;
+      if (!map[k]) map[k] = [];
+      map[k].push(h);
+    });
+    return map;
+  }, [highlights]);
+
+  const notesByPara = useMemo(() => {
+    const map = {};
+    personalNotes.forEach((n) => {
+      if (!n.label) return;
+      const k = `${n.mn}:${n.label}`;
+      if (!map[k]) map[k] = [];
+      map[k].push(n);
+    });
+    return map;
+  }, [personalNotes]);
+
+  const bookmarkedParas = useMemo(() => {
+    const set = new Set();
+    favorites.forEach((f) => {
+      if (f.kind === 'para' && f.mn && f.label) set.add(`${f.mn}:${f.label}`);
+    });
+    return set;
+  }, [favorites]);
+
+  const marksCountBySutta = useMemo(() => {
+    const counts = {};
+    const inc = (mn) => { if (mn) counts[mn] = (counts[mn] || 0) + 1; };
+    highlights.forEach((h) => inc(h.mn));
+    personalNotes.forEach((n) => inc(n.mn));
+    favorites.forEach((f) => { if (f.mn) inc(f.mn); });
+    return counts;
+  }, [highlights, personalNotes, favorites]);
+
   // Actions
-  const openSutta = (mnNum, targetLabel = null) => {
+  const openSutta = (mnNum, targetLabel = null, targetLang = null) => {
     setPopup(null);
+    setSelectionBar(null);
+    setHighlightPopup(null);
     setActiveSuttaNum(mnNum);
     setAudioIndex(0);
+    if (targetLang && (targetLang === 'es' || targetLang === 'en') && readingLang !== 'parallel') {
+      setReadingLang(targetLang);
+    }
     const s = suttasById[mnNum];
     if (s) {
       setExpandedPlaceId(s.place);
@@ -691,15 +806,32 @@ export default function App() {
     }
     setView('library');
     if (targetLabel) {
+      const flashKey = `${mnNum}:${targetLabel}`;
+      setJumpFlashKey(flashKey);
       setTimeout(() => {
-        const el = document.getElementById(`sutta-p-${mnNum}-${targetLabel}`);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 150);
+        const candidates = [
+          `sutta-p-${mnNum}-${targetLabel}`,
+          `sutta-en-${mnNum}-${targetLabel}`,
+          `sutta-par-${mnNum}-${targetLabel}`
+        ];
+        for (const cid of candidates) {
+          const el = document.getElementById(cid);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            break;
+          }
+        }
+      }, 220);
+      setTimeout(() => {
+        setJumpFlashKey((curr) => (curr === flashKey ? null : curr));
+      }, 2600);
     }
   };
 
   const openChapter = (chNum) => {
     setPopup(null);
+    setSelectionBar(null);
+    setHighlightPopup(null);
     setActiveChapterNum(chNum);
     setAudioIndex(0);
     setView('chapters');
@@ -707,30 +839,122 @@ export default function App() {
 
   const openPlace = (placeId) => {
     setPopup(null);
+    setSelectionBar(null);
     setAtlasPlaceId(placeId);
     setView('atlas');
   };
 
   const triggerSearch = (term) => {
     setPopup(null);
+    setSelectionBar(null);
     setSearchQuery(term);
     setSearchMode('paragraphs');
     setView('search');
   };
 
-  const inspectParagraph = (mn, blk) => {
+  const inspectParagraph = (mn, blk, forceOpen = false, forcePhrase = '') => {
     const s = suttasById[mn];
     if (!s) return;
-    const winSel = window.getSelection()?.toString().trim() || '';
-    const highlightPhrase = winSel.length >= 4 && blk.text.includes(winSel) ? winSel : '';
+    if (!forceOpen && !forcePhrase) {
+      const winSel = window.getSelection()?.toString().trim() || '';
+      if (winSel.length >= 2) return; // User dragged to highlight — let SelectionHighlighterBar handle it
+    }
+    setSelectionBar(null);
     setInspectorSelection({
       mn,
       sutta: s,
       label: blk.label,
       nums: blk.nums,
       text: blk.text,
-      highlightPhrase
+      highlightPhrase: (forcePhrase || '').trim()
     });
+  };
+
+  const handleParaMouseUp = (mn, blk, paraLang = 'es') => {
+    const sel = window.getSelection();
+    const quote = sel?.toString().replace(/\s+/g, ' ').trim() || '';
+    if (!quote || quote.length < 2 || quote.length > 1800) {
+      return;
+    }
+    if (!sel.rangeCount) return;
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) return;
+    const s = suttasById[mn];
+    const suttaTitle = s ? `MN ${s.num} · ${s.pali}` : `MN ${mn}`;
+    const x = Math.min(Math.max(rect.left + rect.width / 2, 160), window.innerWidth - 160);
+    const y = Math.max(rect.top - 10, 62);
+    setSelectionBar({ x, y, mn, label: String(blk.label), lang: paraLang, suttaTitle, quote, blk });
+  };
+
+  const handleCreateHighlightFromSelection = async (color, openNoteAfter = false) => {
+    if (!selectionBar) return;
+    const { mn, label, lang: pLang, suttaTitle, quote, x, y } = selectionBar;
+    const created = await handleAddHighlight({ mn, label, lang: pLang, suttaTitle, quote, color, note: null });
+    window.getSelection()?.removeAllRanges();
+    setSelectionBar(null);
+    setShowMyMarks(true);
+    if (openNoteAfter && created) {
+      const popX = Math.min(Math.max(x - 215, 18), window.innerWidth - 448);
+      const popY = Math.min(Math.max(y + 18, 60), window.innerHeight - 310);
+      setHighlightPopup({ hl: created, x: popX, y: popY });
+    }
+  };
+
+  const handleOpenHighlightPopup = (hl, evt) => {
+    const pos = computePopupPos(evt);
+    setSelectionBar(null);
+    setPopup(null);
+    setHighlightPopup({ hl, ...pos });
+  };
+
+  const renderParaActions = (mn, blk, paraLang = 'es') => {
+    const labelStr = String(blk.label);
+    const favId = `para_${mn}_${labelStr}`;
+    const isBm = bookmarkedParas.has(`${mn}:${labelStr}`);
+    const pNotes = notesByPara[`${mn}:${labelStr}`] || [];
+    const pHls = (highlightsByPara[`${mn}:${labelStr}:${paraLang}`] || []).filter((h) => h.note);
+    const totalNotes = pNotes.length + pHls.length;
+    const compKey = `${mn}:${labelStr}:${paraLang}`;
+    const s = suttasById[mn];
+    const suttaTitle = s ? `${s.pali} — ${paraLang === 'en' && enSuttasMap?.[String(mn)]?.titleEn ? enSuttasMap[String(mn)].titleEn : s.es}` : `MN ${mn}`;
+    return (
+      <span className="para-actions" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          className={`para-act-btn ${isBm ? 'active' : ''}`}
+          title={isBm ? (lang === 'en' ? 'Remove paragraph bookmark' : 'Quitar marcador de párrafo') : (lang === 'en' ? 'Bookmark this paragraph' : 'Marcar este párrafo')}
+          onClick={() => toggleFavoriteItem(favId, {
+            kind: 'para',
+            mn,
+            label: labelStr,
+            title: suttaTitle,
+            excerpt: (blk.text || '').slice(0, 260)
+          })}
+        >
+          <Bookmark size={11} />
+        </button>
+        <button
+          type="button"
+          className={`para-act-btn ${totalNotes > 0 || openNoteComposerKey === compKey ? 'active' : ''}`}
+          title={lang === 'en' ? 'Write margin note on this paragraph' : 'Dejar nota personal en este párrafo'}
+          onClick={() => {
+            setShowMyMarks(true);
+            setOpenNoteComposerKey((curr) => (curr === compKey ? null : compKey));
+          }}
+        >
+          <StickyNote size={11} />
+          {totalNotes > 0 && <span>{totalNotes}</span>}
+        </button>
+        <button
+          type="button"
+          className="para-act-btn"
+          title={lang === 'en' ? 'Open Pāli & Masters Inspector' : 'Abrir Inspector Theravāda (Notas / Pāli / Maestros)'}
+          onClick={() => inspectParagraph(mn, blk, true)}
+        >
+          <Sparkles size={11} />
+        </button>
+      </span>
+    );
   };
 
   // Smart positioning for inline Comment / Glossary Pop-up
@@ -832,7 +1056,7 @@ export default function App() {
           </button>
           <button className={`nav-item ${view === 'study' ? 'active' : ''}`} onClick={() => setView('study')}>
             <Bookmark size={16} /> {t(lang, 'navStudy')}
-            <span className="nav-badge">{favorites.length + personalNotes.length}</span>
+            <span className="nav-badge">{highlights.length + favorites.length + personalNotes.length}</span>
           </button>
         </nav>
 
@@ -893,6 +1117,14 @@ export default function App() {
                   title="Mostrar u ocultar pop-ups de comentarios [1][2] y glosario dentro del texto"
                 >
                   <MessageSquareText size={13} /> {t(lang, 'inlineCommentsBtn')}
+                </button>
+                <button
+                  className={`btn ${showMyMarks ? 'btn-primary' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => setShowMyMarks((v) => !v)}
+                  title="Mostrar u ocultar tus subrayados y notas personales en los márgenes"
+                >
+                  <Highlighter size={13} /> {t(lang, 'myMarksBtn')}
                 </button>
                 <button
                   className={`btn ${audioOpen ? 'btn-primary' : ''}`}
@@ -1441,17 +1673,48 @@ export default function App() {
                           enSecsForPas.map((sec, si) => {
                             const domId = `ch-en-${activeChapter.num}-${idxP}-${si}`;
                             const isSpeaking = speakingItemId === domId;
+                            const labelStr = String(sec.sec);
+                            const blkObj = { label: labelStr, nums: [sec.sec], text: sec.en };
+                            const pHls = highlightsByPara[`${pas.mn}:${labelStr}:en`] || [];
+                            const pNotes = notesByPara[`${pas.mn}:${labelStr}`] || [];
+                            const isBm = bookmarkedParas.has(`${pas.mn}:${labelStr}`);
+                            const compKey = `${pas.mn}:${labelStr}:en`;
+                            const hasMarks = isBm || pHls.length > 0 || pNotes.length > 0;
                             return (
                               <div
                                 key={`${pas.mn}-en-${sec.sec}-${si}`}
                                 id={domId}
-                                className={`sutta-para ${isSpeaking ? 'speaking' : ''}`}
+                                className={`sutta-para ${isSpeaking ? 'speaking' : ''} ${isBm ? 'bookmarked' : ''} ${hasMarks ? 'has-user-marks' : ''}`}
                                 style={{ fontSize: `${15.6 * fontScale}px` }}
-                                onClick={() => inspectParagraph(pas.mn, { label: String(sec.sec), nums: [sec.sec], text: sec.en })}
+                                onMouseUp={() => handleParaMouseUp(pas.mn, blkObj, 'en')}
+                                onClick={() => inspectParagraph(pas.mn, blkObj)}
                               >
-                                <span className="inspect-hint">Pāli / Translate</span>
+                                {renderParaActions(pas.mn, blkObj, 'en')}
                                 <span className="pnum">§{sec.sec}.</span>
-                                <span>{sec.en}</span>
+                                <RichParagraphText
+                                  text={sec.en}
+                                  mn={pas.mn}
+                                  showInlineNotes={false}
+                                  showHighlights={showMyMarks}
+                                  highlights={pHls}
+                                  onClickHighlight={handleOpenHighlightPopup}
+                                />
+                                {showMyMarks && (
+                                  <ParagraphMarginNotes
+                                    mn={pas.mn}
+                                    label={labelStr}
+                                    suttaTitle={`MN ${pas.mn} · ${pas.pali_title}`}
+                                    notes={pNotes}
+                                    highlightNotes={pHls.filter((h) => h.note)}
+                                    composerOpen={openNoteComposerKey === compKey}
+                                    lang={lang}
+                                    onCloseComposer={() => setOpenNoteComposerKey(null)}
+                                    onAddNote={handleAddPersonalNote}
+                                    onUpdateNote={handleUpdatePersonalNote}
+                                    onDeleteNote={handleDeletePersonalNote}
+                                    onClickHighlight={handleOpenHighlightPopup}
+                                  />
+                                )}
                               </div>
                             );
                           })
@@ -1459,25 +1722,51 @@ export default function App() {
                           if (blk.type === 'subhead') return <div key={bi} className="sutta-subhead">{blk.text}</div>;
                           const domId = `ch-p-${activeChapter.num}-${idxP}-${bi}`;
                           const isSpeaking = speakingItemId === domId;
+                          const labelStr = String(blk.label);
+                          const pHls = highlightsByPara[`${pas.mn}:${labelStr}:es`] || [];
+                          const pNotes = notesByPara[`${pas.mn}:${labelStr}`] || [];
+                          const isBm = bookmarkedParas.has(`${pas.mn}:${labelStr}`);
+                          const compKey = `${pas.mn}:${labelStr}:es`;
+                          const hasMarks = isBm || pHls.length > 0 || pNotes.length > 0;
                           return (
                             <div
                               key={bi}
                               id={domId}
-                              className={`sutta-para ${isSpeaking ? 'speaking' : ''} ${inspectorSelection?.mn === pas.mn && inspectorSelection?.label === blk.label ? 'selected' : ''}`}
+                              className={`sutta-para ${isSpeaking ? 'speaking' : ''} ${inspectorSelection?.mn === pas.mn && inspectorSelection?.label === blk.label ? 'selected' : ''} ${isBm ? 'bookmarked' : ''} ${hasMarks ? 'has-user-marks' : ''}`}
                               style={{ fontSize: `${15.6 * fontScale}px` }}
+                              onMouseUp={() => handleParaMouseUp(pas.mn, blk, 'es')}
                               onClick={() => inspectParagraph(pas.mn, blk)}
                             >
-                              <span className="inspect-hint">Inspector Theravāda</span>
+                              {renderParaActions(pas.mn, blk, 'es')}
                               <span className="pnum">§{blk.label}.</span>
                               <RichParagraphText
                                 text={blk.text}
                                 richText={blk.richText}
                                 mn={pas.mn}
                                 showInlineNotes={showInlineNotes}
+                                showHighlights={showMyMarks}
+                                highlights={pHls}
                                 glossaryMap={glossaryMap}
                                 onClickNote={(mn, nNum, ev) => handleOpenNotePopup(mn, nNum, blk, ev)}
                                 onClickGlossary={handleOpenGlossaryPopup}
+                                onClickHighlight={handleOpenHighlightPopup}
                               />
+                              {showMyMarks && (
+                                <ParagraphMarginNotes
+                                  mn={pas.mn}
+                                  label={labelStr}
+                                  suttaTitle={`MN ${pas.mn} · ${pas.pali_title}`}
+                                  notes={pNotes}
+                                  highlightNotes={pHls.filter((h) => h.note)}
+                                  composerOpen={openNoteComposerKey === compKey}
+                                  lang={lang}
+                                  onCloseComposer={() => setOpenNoteComposerKey(null)}
+                                  onAddNote={handleAddPersonalNote}
+                                  onUpdateNote={handleUpdatePersonalNote}
+                                  onDeleteNote={handleDeletePersonalNote}
+                                  onClickHighlight={handleOpenHighlightPopup}
+                                />
+                              )}
                             </div>
                           );
                         })}
@@ -1520,6 +1809,11 @@ export default function App() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <span className="badge-mn">MN {s.num}</span>
                         <span style={{ fontWeight: 600, fontSize: 12.8 }}>{s.pali}</span>
+                        {marksCountBySutta[s.num] > 0 && (
+                          <span className="sutta-mark-pill" title={`${marksCountBySutta[s.num]} marcas/notas propias`}>
+                            <Highlighter size={9} /> {marksCountBySutta[s.num]}
+                          </span>
+                        )}
                       </div>
                       <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 2 }}>{getSuttaSubtitle(s)}</div>
                     </button>
@@ -1560,6 +1854,11 @@ export default function App() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                   <span className="badge-mn">MN {s.num}</span>
                                   <span style={{ fontWeight: 600, fontSize: 12.6 }}>{s.pali}</span>
+                                  {marksCountBySutta[s.num] > 0 && (
+                                    <span className="sutta-mark-pill" title={`${marksCountBySutta[s.num]} marcas/notas propias`}>
+                                      <Highlighter size={9} /> {marksCountBySutta[s.num]}
+                                    </span>
+                                  )}
                                 </div>
                                 <div style={{ fontSize: 11.3, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 1 }}>{getSuttaSubtitle(s)}</div>
                               </button>
@@ -1613,6 +1912,11 @@ export default function App() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                   <span className="badge-mn">MN {s.num}</span>
                                   <span style={{ fontWeight: 600, fontSize: 12.6 }}>{s.pali}</span>
+                                  {marksCountBySutta[s.num] > 0 && (
+                                    <span className="sutta-mark-pill" title={`${marksCountBySutta[s.num]} marcas/notas propias`}>
+                                      <Highlighter size={9} /> {marksCountBySutta[s.num]}
+                                    </span>
+                                  )}
                                 </div>
                                 <div style={{ fontSize: 11.2, color: 'var(--ink-muted)', fontStyle: 'italic', marginTop: 1 }}>{getSuttaSubtitle(s)}</div>
                               </button>
@@ -1734,55 +2038,98 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* MODE A: SPANISH (FULL VERBATIM WITH INLINE POP-UP NOTES) */}
+                  {/* MODE A: SPANISH (FULL VERBATIM WITH INLINE POP-UP NOTES & PERSONAL HIGHLIGHTS) */}
                   {readingLang === 'es' && activeSutta.blocks.map((blk, i) => {
                     if (blk.type === 'subhead') return <div key={i} className="sutta-subhead">{blk.text}</div>;
-                    const domId = `sutta-p-${activeSutta.num}-${blk.label}`;
+                    const labelStr = String(blk.label);
+                    const domId = `sutta-p-${activeSutta.num}-${labelStr}`;
                     const isSpeaking = speakingItemId === domId;
+                    const pHls = highlightsByPara[`${activeSutta.num}:${labelStr}:es`] || [];
+                    const pNotes = notesByPara[`${activeSutta.num}:${labelStr}`] || [];
+                    const isBm = bookmarkedParas.has(`${activeSutta.num}:${labelStr}`);
+                    const compKey = `${activeSutta.num}:${labelStr}:es`;
+                    const hasMarks = isBm || pHls.length > 0 || pNotes.length > 0;
+                    const isJumpFlash = jumpFlashKey === `${activeSutta.num}:${labelStr}`;
                     return (
                       <div
                         key={i}
                         id={domId}
-                        className={`sutta-para ${isSpeaking ? 'speaking' : ''} ${inspectorSelection?.mn === activeSutta.num && inspectorSelection?.label === blk.label ? 'selected' : ''}`}
+                        className={`sutta-para ${isSpeaking ? 'speaking' : ''} ${inspectorSelection?.mn === activeSutta.num && inspectorSelection?.label === blk.label ? 'selected' : ''} ${isBm ? 'bookmarked' : ''} ${hasMarks ? 'has-user-marks' : ''} ${isJumpFlash ? 'jump-flash' : ''}`}
                         style={{ fontSize: `${15.8 * fontScale}px` }}
+                        onMouseUp={() => handleParaMouseUp(activeSutta.num, blk, 'es')}
                         onClick={() => inspectParagraph(activeSutta.num, blk)}
                       >
-                        <span className="inspect-hint">{t(lang, 'notesPaliBtn')}</span>
+                        {renderParaActions(activeSutta.num, blk, 'es')}
                         <span className="pnum">{blk.label}.</span>
                         <RichParagraphText
                           text={blk.text}
                           richText={blk.richText}
                           mn={activeSutta.num}
                           showInlineNotes={showInlineNotes}
+                          showHighlights={showMyMarks}
+                          highlights={pHls}
                           glossaryMap={glossaryMap}
                           onClickNote={(mn, nNum, ev) => handleOpenNotePopup(mn, nNum, blk, ev)}
                           onClickGlossary={handleOpenGlossaryPopup}
+                          onClickHighlight={handleOpenHighlightPopup}
                         />
+                        {showMyMarks && (
+                          <ParagraphMarginNotes
+                            mn={activeSutta.num}
+                            label={labelStr}
+                            suttaTitle={`MN ${activeSutta.num} · ${activeSutta.pali}`}
+                            notes={pNotes}
+                            highlightNotes={pHls.filter((h) => h.note)}
+                            composerOpen={openNoteComposerKey === compKey}
+                            lang={lang}
+                            onCloseComposer={() => setOpenNoteComposerKey(null)}
+                            onAddNote={handleAddPersonalNote}
+                            onUpdateNote={handleUpdatePersonalNote}
+                            onDeleteNote={handleDeletePersonalNote}
+                            onClickHighlight={handleOpenHighlightPopup}
+                          />
+                        )}
                       </div>
                     );
                   })}
 
-                  {/* MODE B: ENGLISH FULL TEXT (BHIKKHU SUJATO · CC0 · 100% OFFLINE) */}
+                  {/* MODE B: ENGLISH FULL TEXT (BHIKKHU SUJATO · CC0 · 100% OFFLINE + PERSONAL HIGHLIGHTS) */}
                   {readingLang === 'en' && (
                     enLoading || !activeEnSutta ? (
                       <div className="card-soft" style={{ textAlign: 'center', padding: 28 }}>{t(lang, 'loadingEn')}</div>
                     ) : (
                       <div>
                         {activeEnSutta.sections.map((sec) => {
-                          const domId = `sutta-en-${activeSutta.num}-${sec.sec}`;
+                          const labelStr = String(sec.sec);
+                          const domId = `sutta-en-${activeSutta.num}-${labelStr}`;
                           const isSpeaking = speakingItemId === domId;
                           const secNotes = (sec.notes || []).map((ni) => activeEnSutta.notes[ni - 1]).filter(Boolean);
+                          const blkObj = { label: labelStr, nums: [sec.sec], text: sec.en };
+                          const pHls = highlightsByPara[`${activeSutta.num}:${labelStr}:en`] || [];
+                          const pNotes = notesByPara[`${activeSutta.num}:${labelStr}`] || [];
+                          const isBm = bookmarkedParas.has(`${activeSutta.num}:${labelStr}`);
+                          const compKey = `${activeSutta.num}:${labelStr}:en`;
+                          const hasMarks = isBm || pHls.length > 0 || pNotes.length > 0;
+                          const isJumpFlash = jumpFlashKey === `${activeSutta.num}:${labelStr}`;
                           return (
                             <div
                               key={sec.sec}
                               id={domId}
-                              className={`sutta-para ${isSpeaking ? 'speaking' : ''}`}
+                              className={`sutta-para ${isSpeaking ? 'speaking' : ''} ${isBm ? 'bookmarked' : ''} ${hasMarks ? 'has-user-marks' : ''} ${isJumpFlash ? 'jump-flash' : ''}`}
                               style={{ fontSize: `${15.8 * fontScale}px` }}
-                              onClick={() => inspectParagraph(activeSutta.num, { label: String(sec.sec), nums: [sec.sec], text: sec.en })}
+                              onMouseUp={() => handleParaMouseUp(activeSutta.num, blkObj, 'en')}
+                              onClick={() => inspectParagraph(activeSutta.num, blkObj)}
                             >
-                              <span className="inspect-hint">Pāli / Translate</span>
+                              {renderParaActions(activeSutta.num, blkObj, 'en')}
                               <span className="pnum">{sec.sec}.</span>
-                              <span>{sec.en}</span>
+                              <RichParagraphText
+                                text={sec.en}
+                                mn={activeSutta.num}
+                                showInlineNotes={false}
+                                showHighlights={showMyMarks}
+                                highlights={pHls}
+                                onClickHighlight={handleOpenHighlightPopup}
+                              />
                               {showInlineNotes && secNotes.length > 0 && (
                                 <div style={{ marginTop: 8, padding: '8px 11px', borderRadius: 8, background: 'var(--bg-amber)', borderLeft: '3px solid var(--gold)', fontSize: 12.2, fontFamily: 'var(--font-sans)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
                                   {secNotes.map((sn) => (
@@ -1792,6 +2139,22 @@ export default function App() {
                                   ))}
                                 </div>
                               )}
+                              {showMyMarks && (
+                                <ParagraphMarginNotes
+                                  mn={activeSutta.num}
+                                  label={labelStr}
+                                  suttaTitle={`MN ${activeSutta.num} · ${activeSutta.pali}`}
+                                  notes={pNotes}
+                                  highlightNotes={pHls.filter((h) => h.note)}
+                                  composerOpen={openNoteComposerKey === compKey}
+                                  lang={lang}
+                                  onCloseComposer={() => setOpenNoteComposerKey(null)}
+                                  onAddNote={handleAddPersonalNote}
+                                  onUpdateNote={handleUpdatePersonalNote}
+                                  onDeleteNote={handleDeletePersonalNote}
+                                  onClickHighlight={handleOpenHighlightPopup}
+                                />
+                              )}
                             </div>
                           );
                         })}
@@ -1799,7 +2162,7 @@ export default function App() {
                     )
                   )}
 
-                  {/* MODE C: PARALLEL COMPARATIVE TRANSLATION VIEW (ES + EN + OPTIONAL ROOT PĀLI) */}
+                  {/* MODE C: PARALLEL COMPARATIVE TRANSLATION VIEW (ES + EN + OPTIONAL ROOT PĀLI + PERSONAL HIGHLIGHTS) */}
                   {readingLang === 'parallel' && (
                     enLoading || !activeEnSutta ? (
                       <div className="card-soft" style={{ textAlign: 'center', padding: 28 }}>{t(lang, 'loadingEn')}</div>
@@ -1813,12 +2176,17 @@ export default function App() {
                             const esBlk = esParas[idx];
                             const enSec = enSecs[idx];
                             const secLabel = esBlk?.label || String(enSec?.sec || idx + 1);
+                            const enLabel = String(enSec?.sec || idx + 1);
                             const refText = esBlk?.text || enSec?.en || '';
                             const refNums = esBlk?.nums || (enSec ? [enSec.sec] : [idx + 1]);
+                            const esHls = esBlk ? (highlightsByPara[`${activeSutta.num}:${esBlk.label}:es`] || []) : [];
+                            const enHls = enSec ? (highlightsByPara[`${activeSutta.num}:${enLabel}:en`] || []) : [];
+                            const isJumpFlash = jumpFlashKey === `${activeSutta.num}:${secLabel}` || jumpFlashKey === `${activeSutta.num}:${enLabel}`;
                             return (
                               <div
                                 key={idx}
-                                className="parallel-card"
+                                id={`sutta-par-${activeSutta.num}-${secLabel}`}
+                                className={`parallel-card ${isJumpFlash ? 'jump-flash' : ''}`}
                                 onClick={() => inspectParagraph(activeSutta.num, { label: secLabel, nums: refNums, text: refText })}
                               >
                                 {showParallelPali && enSec?.pali && (
@@ -1828,7 +2196,10 @@ export default function App() {
                                   </div>
                                 )}
                                 <div className="parallel-cols" style={{ fontSize: `${14.6 * fontScale}px` }}>
-                                  <div className="parallel-col">
+                                  <div
+                                    className="parallel-col"
+                                    onMouseUp={() => esBlk && handleParaMouseUp(activeSutta.num, esBlk, 'es')}
+                                  >
                                     <div className="parallel-col-head">ESPAÑOL · §{esBlk?.label || '—'}</div>
                                     {esBlk ? (
                                       <RichParagraphText
@@ -1836,17 +2207,34 @@ export default function App() {
                                         richText={esBlk.richText}
                                         mn={activeSutta.num}
                                         showInlineNotes={showInlineNotes}
+                                        showHighlights={showMyMarks}
+                                        highlights={esHls}
                                         glossaryMap={glossaryMap}
                                         onClickNote={(mn, nNum, ev) => handleOpenNotePopup(mn, nNum, esBlk, ev)}
                                         onClickGlossary={handleOpenGlossaryPopup}
+                                        onClickHighlight={handleOpenHighlightPopup}
                                       />
                                     ) : (
                                       <span style={{ color: 'var(--ink-subtle)', fontSize: 12 }}>—</span>
                                     )}
                                   </div>
-                                  <div className="parallel-col">
+                                  <div
+                                    className="parallel-col"
+                                    onMouseUp={() => enSec && handleParaMouseUp(activeSutta.num, { label: enLabel, nums: [enSec.sec], text: enSec.en }, 'en')}
+                                  >
                                     <div className="parallel-col-head">ENGLISH (BHIKKHU SUJATO) · §{enSec?.sec || '—'}</div>
-                                    {enSec?.en || <span style={{ color: 'var(--ink-subtle)', fontSize: 12 }}>—</span>}
+                                    {enSec?.en ? (
+                                      <RichParagraphText
+                                        text={enSec.en}
+                                        mn={activeSutta.num}
+                                        showInlineNotes={false}
+                                        showHighlights={showMyMarks}
+                                        highlights={enHls}
+                                        onClickHighlight={handleOpenHighlightPopup}
+                                      />
+                                    ) : (
+                                      <span style={{ color: 'var(--ink-subtle)', fontSize: 12 }}>—</span>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -1882,20 +2270,24 @@ export default function App() {
             <GlossaryView glossary={glossaryData} onSearchTerm={triggerSearch} />
           )}
 
-          {/* ================= VIEW 8: MY STUDY (FIREBASE CLOUD SYNC + NOTES) ================= */}
+          {/* ================= VIEW 8: MY STUDY (PERSONAL BOOK NOTEBOOK + FIREBASE SYNC) ================= */}
           {view === 'study' && (
             <StudyCloudView
               user={firebaseUser}
+              highlights={highlights}
               favorites={favorites}
               personalNotes={personalNotes}
               suttasData={suttasData}
               appVersion={updaterInfo.appVersion}
+              lang={lang}
               onOpenSutta={openSutta}
               onOpenChapter={openChapter}
               onRemoveFavorite={handleRemoveFavorite}
               onAddPersonalNote={handleAddPersonalNote}
               onUpdatePersonalNote={handleUpdatePersonalNote}
               onDeletePersonalNote={handleDeletePersonalNote}
+              onUpdateHighlight={handleUpdateHighlight}
+              onDeleteHighlight={handleDeleteHighlight}
             />
           )}
 
@@ -1991,6 +2383,34 @@ export default function App() {
           </div>
         </>
       )}
+      {/* ================= FLOATING SELECTION HIGHLIGHTER BAR & HIGHLIGHT EDITOR ================= */}
+      <SelectionHighlighterBar
+        selectionBar={selectionBar}
+        lang={lang}
+        onHighlight={handleCreateHighlightFromSelection}
+        onInspect={() => {
+          if (!selectionBar) return;
+          inspectParagraph(selectionBar.mn, selectionBar.blk, true, selectionBar.quote);
+          window.getSelection()?.removeAllRanges();
+          setSelectionBar(null);
+        }}
+        onClose={() => {
+          window.getSelection()?.removeAllRanges();
+          setSelectionBar(null);
+        }}
+      />
+
+      <HighlightEditorPopup
+        popup={highlightPopup}
+        lang={lang}
+        onUpdate={(hlId, patch) => {
+          handleUpdateHighlight(hlId, patch);
+          setHighlightPopup((prev) => (prev && prev.hl?.id === hlId ? { ...prev, hl: { ...prev.hl, ...patch } } : prev));
+        }}
+        onDelete={handleDeleteHighlight}
+        onClose={() => setHighlightPopup(null)}
+      />
+
       {/* ================= OPTION 1 DHAMMACAKKA SPLASH SCREEN ================= */}
       <SplashScreen
         visible={showSplash}

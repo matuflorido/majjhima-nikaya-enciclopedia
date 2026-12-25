@@ -212,6 +212,62 @@ export async function deleteNoteCloud(uid, noteId) {
   await deleteDoc(doc(db, 'users', uid, 'notes', noteId));
 }
 
+export function subscribeHighlightsCloud(uid, onData, onErr) {
+  const { db } = ensureFirebase();
+  const q = query(collection(db, 'users', uid, 'highlights'), orderBy('updatedAt', 'desc'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: d.data().createdAt?.toMillis?.() || Date.now(),
+        updatedAtMs: d.data().updatedAt?.toMillis?.() || Date.now()
+      }));
+      onData(items);
+    },
+    (err) => onErr?.(err)
+  );
+}
+
+export async function addHighlightCloud(uid, { mn, label, lang = 'es', suttaTitle, quote, color = 'gold', note = null }) {
+  const { db } = ensureFirebase();
+  const ref = await addDoc(collection(db, 'users', uid, 'highlights'), {
+    mn: Number(mn),
+    label: String(label || '1').slice(0, 40),
+    lang: lang === 'en' ? 'en' : 'es',
+    suttaTitle: String(suttaTitle || `MN ${mn}`).slice(0, 220),
+    quote: String(quote || '').trim().slice(0, 2000),
+    color: ['gold', 'sage', 'rose', 'sky'].includes(color) ? color : 'gold',
+    note: note && String(note).trim() ? String(note).trim().slice(0, 4000) : null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  return ref.id;
+}
+
+export async function updateHighlightCloud(uid, hlId, { mn, label, lang = 'es', suttaTitle, quote, color = 'gold', note = null, createdAt }) {
+  const { db } = ensureFirebase();
+  const ref = doc(db, 'users', uid, 'highlights', hlId);
+  const payload = {
+    mn: Number(mn),
+    label: String(label || '1').slice(0, 40),
+    lang: lang === 'en' ? 'en' : 'es',
+    suttaTitle: String(suttaTitle || `MN ${mn}`).slice(0, 220),
+    quote: String(quote || '').trim().slice(0, 2000),
+    color: ['gold', 'sage', 'rose', 'sky'].includes(color) ? color : 'gold',
+    note: note && String(note).trim() ? String(note).trim().slice(0, 4000) : null,
+    updatedAt: serverTimestamp()
+  };
+  if (createdAt) payload.createdAt = createdAt;
+  await setDoc(ref, payload, { merge: true });
+}
+
+export async function deleteHighlightCloud(uid, hlId) {
+  const { db } = ensureFirebase();
+  await deleteDoc(doc(db, 'users', uid, 'highlights', hlId));
+}
+
 export async function submitFeedbackCloud(user, { mn = 0, label = null, category = 'sugerencia', message, appVersion = '2.4.0-beta.1' }) {
   const { auth, db } = ensureFirebase();
   let activeUser = user || auth.currentUser;

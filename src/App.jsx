@@ -2,7 +2,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import {
   Home, Search, Layers, BookOpen, MapPin, Image as ImageIcon, BookA,
   Moon, Sun, Sparkles, ArrowRight, Filter, Compass, Volume2,
-  ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle
+  ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle, Bookmark
 } from 'lucide-react';
 
 import bundledSuttas from './data/suttas.json';
@@ -28,6 +28,17 @@ import AudioReaderBar from './components/AudioReaderBar';
 import RichParagraphText from './components/RichParagraphText';
 import SplashScreen from './components/SplashScreen';
 import UpdateModal from './components/UpdateModal';
+import StudyCloudView from './components/StudyCloudView';
+import {
+  subscribeAuth,
+  subscribeFavorites,
+  saveFavoriteCloud,
+  deleteFavoriteCloud,
+  subscribeNotesCloud,
+  addNoteCloud,
+  updateNoteCloud,
+  deleteNoteCloud
+} from './services/firebaseClient';
 
 const QUICK_TOPICS = [
   'no yo',
@@ -93,8 +104,17 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [splashStatus, setSplashStatus] = useState('Cargando enciclopedia…');
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+
+  // Firebase Auth + Personal Study (Favorites & Notes — Cloud Sync + Local Offline Fallback)
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [favorites, setFavorites] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('mn_local_favorites') || '[]'); } catch { return []; }
+  });
+  const [personalNotes, setPersonalNotes] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('mn_local_notes') || '[]'); } catch { return []; }
+  });
   const [updaterInfo, setUpdaterInfo] = useState({
-    appVersion: '2.4.0-beta.1',
+    appVersion: '2.4.0-beta.2',
     contentVersion: '2026.12.25.1',
     contentSource: 'bundled',
     customManifestUrl: ''
@@ -143,6 +163,90 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    let unsub = () => {};
+    try {
+      unsub = subscribeAuth((u) => setFirebaseUser(u));
+    } catch (_) {}
+    return () => unsub();
+  }, []);
+
+  // Sync Favorites & Personal Notes with Firestore when signed in (non-anonymous), or persist locally
+  useEffect(() => {
+    if (!firebaseUser || firebaseUser.isAnonymous) {
+      try {
+        setFavorites(JSON.parse(localStorage.getItem('mn_local_favorites') || '[]'));
+        setPersonalNotes(JSON.parse(localStorage.getItem('mn_local_notes') || '[]'));
+      } catch (_) {}
+      return;
+    }
+    const unsubFav = subscribeFavorites(firebaseUser.uid, (items) => setFavorites(items));
+    const unsubNotes = subscribeNotesCloud(firebaseUser.uid, (items) => setPersonalNotes(items));
+    return () => {
+      unsubFav?.();
+      unsubNotes?.();
+    };
+  }, [firebaseUser]);
+
+  const isCloudAccount = Boolean(firebaseUser && !firebaseUser.isAnonymous);
+
+  const isFavorited = (favId) => favorites.some((f) => f.id === favId);
+
+  const toggleFavoriteItem = async (favId, favData) => {
+    const exists = favorites.some((f) => f.id === favId);
+    if (isCloudAccount) {
+      if (exists) await deleteFavoriteCloud(firebaseUser.uid, favId);
+      else await saveFavoriteCloud(firebaseUser.uid, favId, favData);
+    } else {
+      const next = exists
+        ? favorites.filter((f) => f.id !== favId)
+        : [{ id: favId, ...favData, createdAtMs: Date.now() }, ...favorites];
+      setFavorites(next);
+      try { localStorage.setItem('mn_local_favorites', JSON.stringify(next)); } catch (_) {}
+    }
+  };
+
+  const handleRemoveFavorite = async (favId) => {
+    if (isCloudAccount) {
+      await deleteFavoriteCloud(firebaseUser.uid, favId);
+    } else {
+      const next = favorites.filter((f) => f.id !== favId);
+      setFavorites(next);
+      try { localStorage.setItem('mn_local_favorites', JSON.stringify(next)); } catch (_) {}
+    }
+  };
+
+  const handleAddPersonalNote = async (payload) => {
+    if (isCloudAccount) {
+      await addNoteCloud(firebaseUser.uid, payload);
+    } else {
+      const next = [{ id: `local_${Date.now()}`, ...payload, createdAtMs: Date.now(), updatedAtMs: Date.now() }, ...personalNotes];
+      setPersonalNotes(next);
+      try { localStorage.setItem('mn_local_notes', JSON.stringify(next)); } catch (_) {}
+    }
+  };
+
+  const handleUpdatePersonalNote = async (noteId, payload) => {
+    if (isCloudAccount) {
+      await updateNoteCloud(firebaseUser.uid, noteId, payload);
+    } else {
+      const next = personalNotes.map((n) => (n.id === noteId ? { ...n, ...payload, updatedAtMs: Date.now() } : n));
+      setPersonalNotes(next);
+      try { localStorage.setItem('mn_local_notes', JSON.stringify(next)); } catch (_) {}
+    }
+  };
+
+  const handleDeletePersonalNote = async (noteId) => {
+    if (isCloudAccount) {
+      await deleteNoteCloud(firebaseUser.uid, noteId);
+    } else {
+      const next = personalNotes.filter((n) => n.id !== noteId);
+      setPersonalNotes(next);
+      try { localStorage.setItem('mn_local_notes', JSON.stringify(next)); } catch (_) {}
+    }
+  };
 
   // Load any hot-updated local content cache & run silent non-blocking update check on startup
   useEffect(() => {
@@ -549,6 +653,10 @@ export default function App() {
           <button className={`nav-item ${view === 'glossary' ? 'active' : ''}`} onClick={() => setView('glossary')}>
             <BookA size={16} /> Glosario Pāli–Español
             <span className="nav-badge">580</span>
+          </button>
+          <button className={`nav-item ${view === 'study' ? 'active' : ''}`} onClick={() => setView('study')}>
+            <Bookmark size={16} /> Mi Estudio
+            <span className="nav-badge">{favorites.length + personalNotes.length}</span>
           </button>
         </nav>
 
@@ -994,9 +1102,23 @@ export default function App() {
                         <span className="badge-mn">{activeChapter.group} · Tema {activeChapter.num}</span>
                         <span className="badge-gold">{activeChapter.sutta_count} suttas · {activeChapter.passage_count} pasajes</span>
                       </div>
-                      <button className="btn btn-primary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => setAudioOpen(true)}>
-                        <Volume2 size={13} /> Escuchar capítulo
-                      </button>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          className={`btn ${isFavorited(`ch_${activeChapter.num}`) ? 'btn-primary' : ''}`}
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          onClick={() => toggleFavoriteItem(`ch_${activeChapter.num}`, {
+                            kind: 'chapter',
+                            chapterNum: activeChapter.num,
+                            title: activeChapter.shortTitle || activeChapter.title,
+                            excerpt: activeChapter.subtitle || activeChapter.desc?.slice(0, 180)
+                          })}
+                        >
+                          <Bookmark size={13} /> {isFavorited(`ch_${activeChapter.num}`) ? 'Guardado' : 'Favorito'}
+                        </button>
+                        <button className="btn btn-primary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => setAudioOpen(true)}>
+                          <Volume2 size={13} /> Escuchar capítulo
+                        </button>
+                      </div>
                     </div>
                     <h1>{activeChapter.shortTitle || activeChapter.title}</h1>
                     <div className="subtitle">{activeChapter.subtitle}</div>
@@ -1229,6 +1351,18 @@ export default function App() {
                             <MapPin size={12} /> {placesById[activeSutta.place].pali.split('(')[0].trim()}
                           </button>
                         )}
+                        <button
+                          className={`btn ${isFavorited(`sutta_${activeSutta.num}`) ? 'btn-primary' : ''}`}
+                          style={{ padding: '4px 9px', fontSize: 11.5 }}
+                          onClick={() => toggleFavoriteItem(`sutta_${activeSutta.num}`, {
+                            kind: 'sutta',
+                            mn: activeSutta.num,
+                            title: `${activeSutta.pali} — ${activeSutta.es}`,
+                            excerpt: activeSutta.summary?.slice(0, 200) || ''
+                          })}
+                        >
+                          <Bookmark size={12} /> {isFavorited(`sutta_${activeSutta.num}`) ? 'Guardado' : 'Favorito'}
+                        </button>
                         <button className="btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => setAudioOpen(true)}>
                           <Volume2 size={12} /> Escuchar
                         </button>
@@ -1309,6 +1443,23 @@ export default function App() {
           {/* ================= VIEW 7: GLOSSARY ================= */}
           {view === 'glossary' && (
             <GlossaryView glossary={glossaryData} onSearchTerm={triggerSearch} />
+          )}
+
+          {/* ================= VIEW 8: MY STUDY (FIREBASE CLOUD SYNC + NOTES) ================= */}
+          {view === 'study' && (
+            <StudyCloudView
+              user={firebaseUser}
+              favorites={favorites}
+              personalNotes={personalNotes}
+              suttasData={suttasData}
+              appVersion={updaterInfo.appVersion}
+              onOpenSutta={openSutta}
+              onOpenChapter={openChapter}
+              onRemoveFavorite={handleRemoveFavorite}
+              onAddPersonalNote={handleAddPersonalNote}
+              onUpdatePersonalNote={handleUpdatePersonalNote}
+              onDeletePersonalNote={handleDeletePersonalNote}
+            />
           )}
 
           {/* ================= RIGHT SCHOLARLY INSPECTOR ================= */}

@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "check-oil-920d6"
+  },
+  "targets": {
+    "check-oil-920d6": {
+      "hosting": {
+        "enciclopedia": [
+          "majjhima-enciclopedia"
+        ]
+      }
+    }
+  }
+}

@@ -56,7 +56,14 @@ const manifest = {
   }
 };
 
-fs.writeFileSync(path.join(outDir, 'content-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
+const manifestJson = JSON.stringify(manifest, null, 2) + '\n';
+fs.writeFileSync(path.join(outDir, 'content-manifest.json'), manifestJson, 'utf-8');
 
-console.log(`Built content-bundle/majjhima-data.json.gz (${(gzBuf.length / 1048576).toFixed(2)} MB, SHA256=${sha256.slice(0, 12)}…)`);
+// Mirror into firebase-public/content-bundle for Firebase Hosting CDN deployment
+const fbBundleDir = path.join(rootDir, 'firebase-public', 'content-bundle');
+fs.mkdirSync(fbBundleDir, { recursive: true });
+fs.writeFileSync(path.join(fbBundleDir, bundleFilename), gzBuf);
+fs.writeFileSync(path.join(fbBundleDir, 'content-manifest.json'), manifestJson, 'utf-8');
+
+console.log(`Built content-bundle + firebase-public/content-bundle (${(gzBuf.length / 1048576).toFixed(2)} MB, SHA256=${sha256.slice(0, 12)}…)`);
 console.log(`Manifest version: ${manifest.contentVersion}, counts:`, manifest.counts);

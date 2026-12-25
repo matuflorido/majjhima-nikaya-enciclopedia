@@ -122,7 +122,7 @@ export default function UpdateModal({
             <div className="update-section-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Database size={16} color="var(--gold)" />
-                <strong>Base de Datos de Contenidos (En caliente · Offline)</strong>
+                <strong>Base de Datos Externa (Firebase Hosting · Offline)</strong>
               </div>
               <span className="badge-gold">
                 v{updaterInfo?.contentVersion || '2026.12.25.1'}
@@ -197,14 +197,14 @@ export default function UpdateModal({
               {showAdvanced && (
                 <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    URL del <code>content-manifest.json</code> (dejalo vacío para usar el repositorio oficial en GitHub; también compatible con Firebase Hosting/Storage):
+                    URL del <code>content-manifest.json</code> (por defecto usa <strong>Firebase Hosting</strong> <code>majjhima-enciclopedia.web.app</code>; podés cambiarlo a otro CDN o dejarlo vacío para restaurar):
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input
                       type="text"
                       value={customUrl}
                       onChange={(e) => setCustomUrl(e.target.value)}
-                      placeholder="https://raw.githubusercontent.com/matuflorido/majjhima-nikaya-enciclopedia/main/content-bundle/content-manifest.json"
+                      placeholder="https://majjhima-enciclopedia.web.app/content-bundle/content-manifest.json"
                       style={{
                         flex: 1,
                         padding: '6px 9px',

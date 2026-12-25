@@ -1,0 +1,273 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Majjhima Nikāya Enciclopedia
+// ===============================================================
+//
+// Collection: users
+// Document ID: {uid} (matches Firebase Auth UID)
+// Access: Owner-only read, create, update, delete (contains PII: email)
+// Fields:
+//   - displayName: string (optional, size 0..120) - User display name
+//   - email: string | null (optional, size 0..200) - User email address (PII)
+//   - lastSuttaNum: int (optional, 1..152) - Last read sutta number (MN 1..152)
+//   - lastChapterNum: int (optional, 1..19) - Last read thematic chapter (1..19)
+//   - updatedAt: timestamp (required) - Last update server timestamp
+//
+// Collection: users/{uid}/favorites
+// Document ID: {favId}
+// Access: Owner-only read, create, update, delete
+// Fields:
+//   - kind: string (required, enum: ['sutta', 'para', 'chapter']) - Bookmark type
+//   - title: string (required, size 1..220) - Display title of bookmarked item
+//   - mn: int | null (optional, 1..152) - Sutta number if applicable
+//   - label: string | null (optional, size 0..40) - Paragraph label if applicable
+//   - chapterNum: int | null (optional, 1..19) - Chapter number if applicable
+//   - excerpt: string | null (optional, size 0..600) - Short saved excerpt
+//   - createdAt: timestamp (required) - Bookmark creation timestamp
+//
+// Collection: users/{uid}/notes
+// Document ID: {noteId}
+// Access: Owner-only read, create, update, delete
+// Fields:
+//   - mn: int (required, 1..152) - Associated sutta number
+//   - label: string | null (optional, size 0..40) - Optional paragraph label
+//   - suttaTitle: string (required, size 1..200) - Title of the sutta
+//   - text: string (required, size 1..8000) - Personal study note body
+//   - createdAt: timestamp (required, immutable on update) - Note creation timestamp
+//   - updatedAt: timestamp (required) - Last edit timestamp
+//
+// Collection: feedback
+// Document ID: {docId}
+// Access: Authenticated create-only (uid == request.auth.uid); read, update, delete denied
+// Fields:
+//   - uid: string (required, must equal request.auth.uid) - Reporter UID
+//   - category: string (required, enum: ['correccion', 'traduccion', 'sugerencia', 'error'])
+//   - message: string (required, size 3..4000) - Feedback message body
+//   - appVersion: string (required, size 1..40) - Client application version
+//   - mn: int | null (optional, 0..152) - Related sutta number (0 for general)
+//   - label: string | null (optional, size 0..40) - Optional paragraph label
+//   - email: string | null (optional, size 0..200) - Optional reporter email (PII)
+//   - createdAt: timestamp (required) - Submission timestamp
+//
+// Document: meta/content
+// Access: Public read (explicitly requested for content version/metadata), all client writes denied
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path scoped to userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify uid field on create matches authenticated caller
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify uid field cannot be modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate that the resulting document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that the resulting document contains all required fields
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that immutable fields were not modified, added, or removed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a required string within inclusive length bounds
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    // Validate an optional string (if key is present, must be string within bounds; null disallowed)
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        isValidString(data[field], minLen, maxLen);
+    }
+
+    // Validate an optional nullable string (key absent, null, or string within bounds)
+    function isOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidString(data[field], minLen, maxLen);
+    }
+
+    // Validate a required integer within inclusive bounds
+    function isValidInt(val, minVal, maxVal) {
+      return val is int &&
+        val >= minVal &&
+        val <= maxVal;
+    }
+
+    // Validate an optional integer (key absent or int within bounds; null disallowed)
+    function isOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        isValidInt(data[field], minVal, maxVal);
+    }
+
+    // Validate an optional nullable integer (key absent, null, or int within bounds)
+    function isOptionalNullableInt(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidInt(data[field], minVal, maxVal);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used on BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields([
+          'displayName',
+          'email',
+          'lastSuttaNum',
+          'lastChapterNum',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(['updatedAt']) &&
+        isOptionalString(data, 'displayName', 0, 120) &&
+        isOptionalNullableString(data, 'email', 0, 200) &&
+        isOptionalInt(data, 'lastSuttaNum', 1, 152) &&
+        isOptionalInt(data, 'lastChapterNum', 1, 19) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFavorite(data) {
+      return hasOnlyAllowedFields([
+          'kind',
+          'mn',
+          'label',
+          'chapterNum',
+          'title',
+          'excerpt',
+          'createdAt'
+        ]) &&
+        hasRequiredFields(['kind', 'title', 'createdAt']) &&
+        data.kind is string &&
+        data.kind in ['sutta', 'para', 'chapter'] &&
+        isValidString(data.title, 1, 220) &&
+        isOptionalNullableInt(data, 'mn', 1, 152) &&
+        isOptionalNullableString(data, 'label', 0, 40) &&
+        isOptionalNullableInt(data, 'chapterNum', 1, 19) &&
+        isOptionalNullableString(data, 'excerpt', 0, 600) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return hasOnlyAllowedFields([
+          'mn',
+          'label',
+          'suttaTitle',
+          'text',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(['mn', 'suttaTitle', 'text', 'createdAt', 'updatedAt']) &&
+        isValidInt(data.mn, 1, 152) &&
+        isOptionalNullableString(data, 'label', 0, 40) &&
+        isValidString(data.suttaTitle, 1, 200) &&
+        isValidString(data.text, 1, 8000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFeedback(data) {
+      return hasOnlyAllowedFields([
+          'uid',
+          'mn',
+          'label',
+          'category',
+          'message',
+          'appVersion',
+          'email',
+          'createdAt'
+        ]) &&
+        hasRequiredFields(['uid', 'category', 'message', 'appVersion', 'createdAt']) &&
+        data.uid is string &&
+        data.uid == request.auth.uid &&
+        uidUnchanged() &&
+        data.category is string &&
+        data.category in ['correccion', 'traduccion', 'sugerencia', 'error'] &&
+        isValidString(data.message, 3, 4000) &&
+        isValidString(data.appVersion, 1, 40) &&
+        isOptionalNullableInt(data, 'mn', 0, 152) &&
+        isOptionalNullableString(data, 'label', 0, 40) &&
+        isOptionalNullableString(data, 'email', 0, 200) &&
+        data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User profile & reading progress (strictly owner-only to protect PII)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidUser(request.resource.data);
+      allow update: if isOwner(uid) && isValidUser(request.resource.data);
+      allow delete: if isOwner(uid);
+
+      // User bookmarks (suttas, paragraphs, chapters)
+      match /favorites/{favId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidFavorite(request.resource.data);
+        allow update: if isOwner(uid) && isValidFavorite(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // User personal study notes
+      match /notes/{noteId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidNote(request.resource.data);
+        allow update: if isOwner(uid) &&
+          isValidNote(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // User feedback & bug/translation reports (write-once by authenticated user; private)
+    match /feedback/{docId} {
+      allow create: if isAuthenticated() && isValidFeedback(request.resource.data);
+      allow read, update, delete: if false;
+    }
+
+    // Public content metadata document (read-only for clients; updated only via Admin SDK)
+    match /meta/content {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Explicit default deny for all other documents and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -10,7 +10,7 @@ const GITHUB_OWNER = 'matuflorido';
 const GITHUB_REPO = 'majjhima-nikaya-enciclopedia';
 const BUNDLED_CONTENT_VERSION = '2026.12.25.1';
 const DEFAULT_CONTENT_MANIFEST_URL =
-  `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/main/content-bundle/content-manifest.json`;
+  'https://majjhima-enciclopedia.web.app/content-bundle/content-manifest.json';
 
 let mainWindow;
 

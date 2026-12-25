@@ -1675,3 +1675,37 @@ mark {
   margin-left: auto;
   flex-shrink: 0;
 }
+
+/* ==================== WHAT'S NEW POST-UPDATE MODAL ==================== */
+.whats-new-card {
+  width: 630px;
+  border-top: none;
+}
+
+.whats-new-hero {
+  padding: 18px 20px 16px;
+  background: linear-gradient(135deg, #103326 0%, #1C4E3C 62%, #133A2B 100%);
+  border-bottom: 2px solid #D4A44E;
+}
+
+.whats-new-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+.whats-new-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}

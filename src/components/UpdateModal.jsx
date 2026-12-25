@@ -27,7 +27,8 @@ export default function UpdateModal({
   onClearContentCache,
   onSaveManifestUrl,
   onReplaySplash,
-  onSimulateBanner
+  onSimulateBanner,
+  onOpenWhatsNew
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customUrl, setCustomUrl] = useState(updaterInfo?.customManifestUrl || '');
@@ -288,6 +289,19 @@ export default function UpdateModal({
             >
               <Play size={12} /> Ver intro
             </button>
+            {onOpenWhatsNew && (
+              <button
+                className="btn btn-ghost"
+                style={{ fontSize: 11.5 }}
+                onClick={() => {
+                  onClose();
+                  onOpenWhatsNew();
+                }}
+                title="Ver resumen de novedades de esta versión"
+              >
+                <Sparkles size={12} /> Qué hay de nuevo
+              </button>
+            )}
             {onSimulateBanner && (
               <button
                 className="btn btn-ghost"

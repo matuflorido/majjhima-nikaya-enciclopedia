@@ -36,6 +36,7 @@ import {
 } from './components/BookAnnotations';
 import SplashScreen from './components/SplashScreen';
 import UpdateModal from './components/UpdateModal';
+import WhatsNewModal from './components/WhatsNewModal';
 import StudyCloudView from './components/StudyCloudView';
 import {
   subscribeAuth,
@@ -140,10 +141,12 @@ export default function App() {
   const [openNoteComposerKey, setOpenNoteComposerKey] = useState(null);
   const [jumpFlashKey, setJumpFlashKey] = useState(null);
 
-  // Splash screen & Dual Auto-Updater state
+  // Splash screen, What's New & Dual Auto-Updater state
   const [showSplash, setShowSplash] = useState(true);
   const [splashStatus, setSplashStatus] = useState('Cargando enciclopedia…');
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [whatsNewContentSummary, setWhatsNewContentSummary] = useState(null);
 
   // Firebase Auth + Personal Study (Highlights, Favorites & Notes — Cloud Sync + Local Offline Fallback)
   const [firebaseUser, setFirebaseUser] = useState(null);
@@ -233,6 +236,7 @@ export default function App() {
         setSelectionBar(null);
         setHighlightPopup(null);
         setUpdateModalOpen(false);
+        setWhatsNewOpen(false);
       }
     };
     const onClearSel = () => {
@@ -372,6 +376,34 @@ export default function App() {
     }
   };
 
+  // Show "What's New" pop-up automatically once right after Splash finishes whenever app version changed!
+  useEffect(() => {
+    if (showSplash || !updaterInfo?.appVersion) return;
+    try {
+      const lastSeen = localStorage.getItem('mn_last_seen_version');
+      if (lastSeen !== updaterInfo.appVersion) {
+        const timer = setTimeout(() => {
+          setWhatsNewContentSummary(null);
+          setWhatsNewOpen(true);
+        }, 280);
+        return () => clearTimeout(timer);
+      }
+    } catch (_) {}
+  }, [showSplash, updaterInfo.appVersion]);
+
+  const handleCloseWhatsNew = () => {
+    setWhatsNewOpen(false);
+    try {
+      if (updaterInfo?.appVersion) {
+        localStorage.setItem('mn_last_seen_version', updaterInfo.appVersion);
+      }
+      if (whatsNewContentSummary?.version) {
+        localStorage.setItem('mn_last_seen_content_version', whatsNewContentSummary.version);
+      }
+    } catch (_) {}
+    setWhatsNewContentSummary(null);
+  };
+
   // Subscribe to live in-app installer download progress from Electron main process
   useEffect(() => {
     const api = window.theravadaAPI;
@@ -441,8 +473,18 @@ export default function App() {
             });
             const freshInfo = await api.getUpdaterInfo();
             if (!cancelled && freshInfo) setUpdaterInfo(freshInfo);
-            setAutoContentToast(`Base de contenidos actualizada automáticamente a v${applied.manifest?.contentVersion || ''}`);
+            const newVer = applied.manifest?.contentVersion || '';
+            setAutoContentToast(`Base de contenidos actualizada automáticamente a v${newVer}`);
             setTimeout(() => setAutoContentToast(''), 6500);
+            try {
+              if (newVer && localStorage.getItem('mn_last_seen_content_version') !== newVer) {
+                setWhatsNewContentSummary({
+                  version: newVer,
+                  notes: applied.manifest?.notes || ''
+                });
+                setWhatsNewOpen(true);
+              }
+            } catch (_) {}
           }
         }
 
@@ -2441,6 +2483,22 @@ export default function App() {
           setShowSplash(true);
         }}
         onSimulateBanner={() => setPreviewBanner(true)}
+        onOpenWhatsNew={() => {
+          setWhatsNewContentSummary(null);
+          setWhatsNewOpen(true);
+        }}
+      />
+
+      {/* ================= WHAT'S NEW POST-UPDATE POP-UP ================= */}
+      <WhatsNewModal
+        isOpen={whatsNewOpen}
+        onClose={handleCloseWhatsNew}
+        appVersion={updaterInfo.appVersion}
+        contentUpdateSummary={whatsNewContentSummary}
+        lang={lang}
+        onQuickAction={(act) => {
+          if (act?.type === 'view' && act.view) setView(act.view);
+        }}
       />
     </div>
   );

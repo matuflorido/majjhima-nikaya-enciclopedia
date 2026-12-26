@@ -1725,11 +1725,33 @@ mark {
 
 .leaflet-kingdom-label span {
   font-family: var(--font-serif);
-  font-size: 11px;
+  font-size: 11.2px;
   font-weight: 800;
-  letter-spacing: 2.6px;
-  color: rgba(62, 36, 14, 0.72);
-  text-shadow: 0 1px 3px rgba(255, 250, 238, 0.92);
+  letter-spacing: 2.2px;
+  color: rgba(62, 36, 14, 0.84);
+  text-shadow: 0 1px 4px rgba(255, 252, 244, 0.96), 0 0 8px rgba(255, 252, 244, 0.9);
+  white-space: nowrap;
+}
+
+.leaflet-kingdom-label.on-dark span {
+  text-shadow: 0 1px 4px rgba(10, 18, 12, 0.95), 0 0 8px rgba(10, 18, 12, 0.85);
+}
+
+.leaflet-river-label {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  text-align: center;
+  pointer-events: none;
+}
+
+.leaflet-river-label span {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 10px;
+  font-weight: 700;
+  color: #165B7A;
+  text-shadow: 0 1px 3px rgba(255, 255, 255, 0.95), 0 0 5px rgba(255, 255, 255, 0.95);
   white-space: nowrap;
 }
 

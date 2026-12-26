@@ -4,10 +4,14 @@ import {
   MapPin, Compass, Globe, ExternalLink, BookOpen, Clock,
   ZoomIn, ZoomOut, RotateCcw, Route, ChevronLeft, ChevronRight,
   Eye, EyeOff, Layers, Footprints, Tent, Navigation, Maximize2, Minimize2,
-  Crown, Users, Coins, Trees, ArrowRight
+  Crown, Users, Coins, Trees, ArrowRight, Shield, Waves
 } from 'lucide-react';
+import { ANCIENT_RIVERS, ANCIENT_POLITIES } from '../data/ancientGeo';
 
-// Major hubs always labeled at 1x zoom; secondary sites reveal labels on hover or zoom >= 1.55x
+// Clean non-overlapping regional hubs at overview zoom (z <= 6); secondary sites reveal on zoom >= 7 or hover
+const OVERVIEW_PLACE_IDS = new Set([
+  'kuru', 'madhura', 'savatthi', 'kosambi', 'baranasi', 'vesali', 'rajagaha', 'campa'
+]);
 const MAJOR_PLACE_IDS = new Set([
   'kuru', 'madhura', 'savatthi', 'kapilavatthu', 'kosambi', 'baranasi', 'vesali', 'rajagaha', 'gaya', 'campa', 'mithila'
 ]);
@@ -393,22 +397,20 @@ const FREE_TILE_LAYERS = {
   }
 };
 
-const ANCIENT_RELIEF_TILE = {
-  url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Shaded_Relief/MapServer/tile/{z}/{y}/{x}',
-  attr: '&copy; Esri World Shaded Relief · Capas históricas Majjhima Nikāya'
+const ANCIENT_BASE_LAYERS = {
+  physical: {
+    label: 'Físico Fértil',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}',
+    attr: '&copy; Esri World Physical Map · Reinos y ríos: Rhys Davids, Schwartzberg, Allchin (Oxford/Cambridge)',
+    maxNativeZoom: 8
+  },
+  satellite_clean: {
+    label: 'Satélite Natural',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attr: '&copy; Esri World Imagery · Capas históricas Majjhima Nikāya (siglo V a. C.)',
+    maxNativeZoom: 14
+  }
 };
-
-// Real GPS coordinates for Ancient Kingdom watermarks on the HD Historical Relief map
-const ANCIENT_KINGDOM_GEO = [
-  { name: 'KURU', lat: 29.15, lon: 77.2 },
-  { name: 'KOSALA', lat: 27.45, lon: 81.45 },
-  { name: 'SAKYA', lat: 27.82, lon: 83.45 },
-  { name: 'VAJJĪ', lat: 26.42, lon: 85.45 },
-  { name: 'MAGADHA', lat: 24.55, lon: 85.65 },
-  { name: 'AṄGA', lat: 25.45, lon: 87.35 },
-  { name: 'KĀSI', lat: 25.55, lon: 82.85 },
-  { name: 'HIMALAYA', lat: 28.55, lon: 84.3 }
-];
 
 function haversineKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
@@ -446,18 +448,23 @@ function computeWalkStats(pA, pB) {
 
 export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSutta, hasModernIllustration }) {
   const [mode, setMode] = useState('ancient_hd'); // 'ancient_hd' | 'satellite' | 'ancient'
+  const [ancientBaseKey, setAncientBaseKey] = useState('physical'); // 'physical' | 'satellite_clean'
   const [tileKey, setTileKey] = useState('natgeo');
   const [selectedId, setSelectedId] = useState(initialPlaceId || 'savatthi');
   const [selectedStop, setSelectedStop] = useState(null);
+  const [selectedPolity, setSelectedPolity] = useState(null);
   const [detailTab, setDetailTab] = useState('history'); // 'history' | 'monasteries' | 'routes' | 'suttas'
   const [mapExpanded, setMapExpanded] = useState(false);
 
   // Layer toggles
+  const [showPolities, setShowPolities] = useState(true);
+  const [showRivers, setShowRivers] = useState(true);
   const [showTradeRoutes, setShowTradeRoutes] = useState(true);
   const [showRiverRoutes, setShowRiverRoutes] = useState(true);
   const [showMonasticRoutes, setShowMonasticRoutes] = useState(true);
   const [showRestStops, setShowRestStops] = useState(true);
   const [showAllLabels, setShowAllLabels] = useState(false);
+  const [mapZoom, setMapZoom] = useState(6);
 
   // Tour & Custom Walk Calculator
   const [tourActive, setTourActive] = useState(false);
@@ -592,6 +599,7 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
 
   const handleSelectPlace = (pid, autoZoom = false) => {
     setSelectedStop(null);
+    setSelectedPolity(null);
     setSelectedId(pid);
     if (autoZoom) {
       focusPlaceOnCanvas(pid, Math.max(zoom, 1.55));
@@ -648,8 +656,10 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
       maxZoom: 13,
       scrollWheelZoom: true
     });
+    map.on('zoomend', () => setMapZoom(map.getZoom()));
     leafletRef.current = map;
     overlayGroupRef.current = L.layerGroup().addTo(map);
+    setMapZoom(map.getZoom());
     setTimeout(() => map.invalidateSize(), 120);
 
     return () => {
@@ -669,10 +679,14 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
       tileLayerRef.current = null;
     }
     const cfg = mode === 'ancient_hd'
-      ? ANCIENT_RELIEF_TILE
+      ? (ANCIENT_BASE_LAYERS[ancientBaseKey] || ANCIENT_BASE_LAYERS.physical)
       : (FREE_TILE_LAYERS[tileKey] || FREE_TILE_LAYERS.natgeo);
-    tileLayerRef.current = L.tileLayer(cfg.url, { attribution: cfg.attr, maxZoom: 13 }).addTo(map);
-  }, [isLeafletMode, mode, tileKey]);
+    tileLayerRef.current = L.tileLayer(cfg.url, {
+      attribution: cfg.attr,
+      maxNativeZoom: cfg.maxNativeZoom || 13,
+      maxZoom: 13
+    }).addTo(map);
+  }, [isLeafletMode, mode, tileKey, ancientBaseKey]);
 
   // 3. Re-invalidate map size smoothly when toggling Expand Map
   useEffect(() => {
@@ -681,41 +695,89 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
     }
   }, [mapExpanded, isLeafletMode]);
 
-  // 4. Redraw crisp, 100% proportional vector routes, kingdom watermarks, rest stops & 17 city markers
+  // 4. Redraw Historical Polities (Mahājanapadas), Canonical Rivers, 20 Routes, Rest Stops & 17 Cities
   useEffect(() => {
     const map = leafletRef.current;
     const overlay = overlayGroupRef.current;
     if (!isLeafletMode || !map || !overlay) return;
     overlay.clearLayers();
 
-    // Ancient kingdom watermarks in Historical Relief HD mode
-    if (mode === 'ancient_hd') {
-      ANCIENT_KINGDOM_GEO.forEach((k) => {
-        L.marker([k.lat, k.lon], {
+    // A. Historical Kingdoms & Republics (Mahājanapadas & Gaṇa-saṅghas, c. 500 BCE)
+    if (showPolities) {
+      ANCIENT_POLITIES.forEach((pol) => {
+        const isPolSel = selectedPolity?.id === pol.id;
+        const poly = L.polygon(pol.coords, {
+          color: pol.stroke,
+          weight: isPolSel ? 2.6 : 1.35,
+          dashArray: pol.polityType.includes('República') ? '5 4' : '8 3',
+          fillColor: pol.fill,
+          fillOpacity: mode === 'ancient_hd' ? (isPolSel ? 0.36 : 0.22) : (isPolSel ? 0.28 : 0.14),
+          smoothFactor: 1.4
+        }).addTo(overlay);
+
+        poly.bindTooltip(
+          `<strong>${pol.fullName}</strong><br/><span style="color:#665A48">${pol.polityType}</span><br/>Capital: ${pol.capital}<br/><em>Clic para ver ficha histórica</em>`,
+          { sticky: true, direction: 'top' }
+        );
+        poly.on('click', () => {
+          setSelectedStop(null);
+          setSelectedPolity(pol);
+          setMapExpanded(false);
+        });
+
+        // Subtle cartographic realm name in open center of each territory
+        L.marker(pol.labelAt, {
           interactive: false,
           icon: L.divIcon({
-            className: 'leaflet-kingdom-label',
-            html: `<span>${k.name}</span>`,
-            iconSize: [120, 20],
-            iconAnchor: [60, 10]
+            className: `leaflet-kingdom-label ${ancientBaseKey === 'satellite_clean' && mode === 'ancient_hd' ? 'on-dark' : ''}`,
+            html: `<span style="color:${ancientBaseKey === 'satellite_clean' && mode === 'ancient_hd' ? '#FFF8E7' : pol.stroke}">${pol.name}</span>`,
+            iconSize: [120, 18],
+            iconAnchor: [60, 9]
           })
         }).addTo(overlay);
       });
     }
 
-    // All 20 interconnected historical routes (true screen-pixel proportional strokes!)
+    // B. Canonical Rivers of Majjhimadesa (Gaṅgā, Yamunā, Sarabhū, Aciravatī, Sadānīrā, Soṇa, Nerañjarā)
+    if (showRivers) {
+      ANCIENT_RIVERS.forEach((rv) => {
+        const rLine = L.polyline(rv.coords, {
+          color: ancientBaseKey === 'satellite_clean' && mode === 'ancient_hd' ? '#63B8E0' : '#2C7DA0',
+          weight: rv.weight,
+          opacity: 0.78,
+          smoothFactor: 1.5,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(overlay);
+        rLine.bindTooltip(`<strong>💧 ${rv.name}</strong><br/>${rv.note}`, { sticky: true });
+
+        if (rv.labelAt && (mapZoom >= 7 || rv.id === 'ganga' || rv.id === 'yamuna')) {
+          L.marker(rv.labelAt, {
+            interactive: false,
+            icon: L.divIcon({
+              className: 'leaflet-river-label',
+              html: `<span>${rv.pali}</span>`,
+              iconSize: [74, 14],
+              iconAnchor: [37, 7]
+            })
+          }).addTo(overlay);
+        }
+      });
+    }
+
+    // C. All 20 interconnected historical routes (crisp screen-pixel proportional strokes!)
     visibleRoutes.forEach((rt) => {
       const nodes = getRouteNodes(rt);
       if (nodes.length < 2) return;
       const style = CORRIDOR_STYLES[rt.corridor] || CORRIDOR_STYLES.trade;
-      const isLinked = !selectedStop && (rt.from === selectedId || rt.to === selectedId);
+      const isLinked = !selectedStop && !selectedPolity && (rt.from === selectedId || rt.to === selectedId);
       const line = L.polyline(
         nodes.map((n) => [n.lat, n.lon]),
         {
           color: isLinked ? style.activeColor : style.color,
-          weight: isLinked ? 3.2 : 1.8,
+          weight: isLinked ? 3.0 : 1.6,
           dashArray: style.dashLeaflet,
-          opacity: isLinked ? 0.96 : 0.48,
+          opacity: isLinked ? 0.96 : 0.45,
           lineCap: 'round',
           lineJoin: 'round'
         }
@@ -725,8 +787,8 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
         { sticky: true }
       );
 
-      // Compact midpoint distance pill on routes directly connected to the selected city
-      if (isLinked && !walkOpen) {
+      // Show distance pills along connected routes cleanly ONLY when zoomed in (z >= 7) to avoid clutter!
+      if (isLinked && !walkOpen && (mapZoom >= 7 || showAllLabels)) {
         const a = nodes[0];
         const b = nodes[nodes.length - 1];
         L.marker([(a.lat + b.lat) / 2, (a.lon + b.lon) / 2], {
@@ -741,15 +803,15 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
       }
     });
 
-    // Guided Tour polyline
+    // D. Guided Tour polyline
     if (tourActive) {
       const tourLatLngs = BUDDHA_TOUR.map((s) => placesById[s.placeId]).filter(Boolean).map((p) => [p.lat, p.lon]);
       if (tourLatLngs.length > 1) {
-        L.polyline(tourLatLngs, { color: '#1C4E3C', weight: 3, dashArray: '6 5', opacity: 0.9 }).addTo(overlay);
+        L.polyline(tourLatLngs, { color: '#1C4E3C', weight: 3, dashArray: '6 5', opacity: 0.92 }).addTo(overlay);
       }
     }
 
-    // Custom Walk A -> B line
+    // E. Custom Walk A -> B line
     if (walkOpen && customWalkPoints.length >= 2 && customWalk) {
       const wLine = L.polyline(
         customWalkPoints.map((n) => [n.lat, n.lon]),
@@ -758,34 +820,37 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
       wLine.bindTooltip(`<strong>Caminata calculada:</strong> ~${customWalk.roadKm} km · ${customWalk.daysLabel}`, { sticky: true });
     }
 
-    // Intermediate Rest Stops
+    // F. Intermediate Rest Stops
     if (showRestStops) {
       REST_STOPS.forEach((st) => {
         const isSel = selectedStop?.id === st.id;
         const mk = L.circleMarker([st.lat, st.lon], {
-          radius: isSel ? 7 : 5,
+          radius: isSel ? 6.5 : 4.5,
           color: '#FFFFFF',
-          weight: 1.8,
+          weight: 1.6,
           fillColor: isSel ? '#1C4E3C' : '#2B6E8C',
           fillOpacity: 0.95
         }).addTo(overlay);
         mk.bindTooltip(`<strong>⛺ Parada: ${st.name}</strong><br/>Hoy: ${st.modern}`, { direction: 'top' });
-        mk.on('click', () => { setSelectedStop(st); setMapExpanded(false); });
+        mk.on('click', () => { setSelectedPolity(null); setSelectedStop(st); setMapExpanded(false); });
       });
     }
 
-    // 17 Historical Sutta Sites with crisp labels
+    // G. 17 Historical Sutta Sites with zoom-aware non-overlapping labels!
     places.forEach((pl) => {
-      const isAct = !selectedStop && pl.id === selectedId;
+      const isAct = !selectedStop && !selectedPolity && pl.id === selectedId;
       const isMetro = pl.tier === 'metropolis';
-      const isDirectNeighbor = directConnections.some((d) => d.otherId === pl.id);
       const tourIdx = tourActive ? BUDDHA_TOUR.findIndex((t) => t.placeId === pl.id) : -1;
-      const showLbl = isAct || isDirectNeighbor || showAllLabels || MAJOR_PLACE_IDS.has(pl.id) || tourIdx >= 0;
+      const showLbl = isAct
+        || showAllLabels
+        || tourIdx >= 0
+        || (mapZoom >= 7 ? MAJOR_PLACE_IDS.has(pl.id) : OVERVIEW_PLACE_IDS.has(pl.id))
+        || mapZoom >= 8;
 
       const marker = L.circleMarker([pl.lat, pl.lon], {
-        radius: isAct ? 9.5 : (isMetro ? 7.5 : 5.8),
+        radius: isAct ? 9 : (isMetro ? 7 : 5.2),
         color: '#FFFFFF',
-        weight: isAct ? 2.6 : 1.8,
+        weight: isAct ? 2.5 : 1.8,
         fillColor: isAct ? '#1C4E3C' : (isMetro ? '#A85E18' : '#7D5A38'),
         fillOpacity: 0.96
       }).addTo(overlay);
@@ -808,9 +873,9 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
           { direction: 'top', offset: [0, -8] }
         );
       }
-      marker.on('click', () => { setSelectedStop(null); setSelectedId(pl.id); setMapExpanded(false); });
+      marker.on('click', () => { setSelectedStop(null); setSelectedPolity(null); setSelectedId(pl.id); setMapExpanded(false); });
     });
-  }, [isLeafletMode, mode, visibleRoutes, showRestStops, showAllLabels, walkOpen, walkFromId, walkToId, selectedId, selectedStop, tourActive, directConnections]);
+  }, [isLeafletMode, mode, ancientBaseKey, mapZoom, showPolities, showRivers, visibleRoutes, showRestStops, showAllLabels, walkOpen, walkFromId, walkToId, selectedId, selectedStop, selectedPolity, tourActive]);
 
   const tourCoords = BUDDHA_TOUR.map((step) => {
     const p = placesById[step.placeId];
@@ -847,7 +912,25 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
 
           <span style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 4px' }} />
 
-          {/* Interactive Corridor Toggles with Color Dots */}
+          {/* Interactive Historical Polities, Rivers & Corridor Toggles */}
+          {isLeafletMode && (
+            <>
+              <button
+                className={`chip ${showPolities ? 'active' : ''}`}
+                onClick={() => setShowPolities((v) => !v)}
+                title="Divisiones de los 11 Reinos y Repúblicas (Mahājanapadas y Gaṇa-saṅghas, siglo V a. C.)"
+              >
+                <Shield size={11} /> Reinos (11)
+              </button>
+              <button
+                className={`chip ${showRivers ? 'active' : ''}`}
+                onClick={() => setShowRivers((v) => !v)}
+                title="Grandes ríos del Canon Pāli: Gaṅgā, Yamunā, Sarabhū, Aciravatī, Sadānīrā, Soṇa y Nerañjarā"
+              >
+                <Waves size={11} /> Ríos
+              </button>
+            </>
+          )}
           <button
             className={`chip ${showTradeRoutes ? 'active' : ''}`}
             onClick={() => setShowTradeRoutes((v) => !v)}
@@ -1241,7 +1324,12 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
             </div>
           ) : (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}>
-              <div style={{ position: 'absolute', top: 10, right: 12, zIndex: 500, display: 'flex', gap: 5, alignItems: 'center', background: 'rgba(255,253,248,0.93)', padding: '5px 8px', borderRadius: 9, border: '1px solid var(--border)', boxShadow: '0 2px 10px rgba(0,0,0,0.14)' }}>
+              <div style={{ position: 'absolute', top: 10, right: 12, zIndex: 500, display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', background: 'rgba(255,253,248,0.93)', padding: '5px 8px', borderRadius: 9, border: '1px solid var(--border)', boxShadow: '0 2px 10px rgba(0,0,0,0.14)' }}>
+                {mode === 'ancient_hd' && Object.entries(ANCIENT_BASE_LAYERS).map(([k, cfg]) => (
+                  <button key={k} className={`chip ${ancientBaseKey === k ? 'active' : ''}`} style={{ fontSize: 11 }} onClick={() => setAncientBaseKey(k)}>
+                    {cfg.label}
+                  </button>
+                ))}
                 {mode === 'satellite' && Object.entries(FREE_TILE_LAYERS).map(([k, cfg]) => (
                   <button key={k} className={`chip ${tileKey === k ? 'active' : ''}`} style={{ fontSize: 11 }} onClick={() => setTileKey(k)}>
                     {cfg.label}
@@ -1265,15 +1353,15 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
               </div>
               <div
                 ref={mapDivRef}
-                className={`leaflet-container atlas-leaflet-fill ${mode === 'ancient_hd' ? 'atlas-ancient-relief' : ''}`}
+                className="leaflet-container atlas-leaflet-fill"
               />
-              {/* Floating Legend Bottom-Left on HD Maps too */}
+              {/* Floating Legend Bottom-Left on HD Maps */}
               <div className="atlas-legend" style={{ zIndex: 500 }}>
-                <span><strong style={{ color: '#A85E18' }}>●</strong> Gran Metrópoli</span>
-                <span><strong style={{ color: '#A85E18' }}>━━</strong> Comercial (Uttarāpatha)</span>
-                <span><strong style={{ color: '#1D6D8C' }}>┄┄</strong> Fluvial (Ganges)</span>
+                <span><strong style={{ color: '#5D9C76' }}>▢</strong> Reinos / Repúblicas (clic para ficha)</span>
+                <span><strong style={{ color: '#2C7DA0' }}>━━</strong> Ríos Pāli</span>
+                <span><strong style={{ color: '#A85E18' }}>━━</strong> Comercial</span>
+                <span><strong style={{ color: '#1D6D8C' }}>┄┄</strong> Fluvial</span>
                 <span><strong style={{ color: '#1E6146' }}>····</strong> Monástica</span>
-                <span>⛺ Descanso</span>
               </div>
             </div>
           )}
@@ -1300,7 +1388,39 @@ export default function AtlasView({ places, suttasById, initialPlaceId, onOpenSu
         {/* RIGHT: RICH EDUCATIONAL HISTORICAL ENCYCLOPEDIA PANEL */}
         {!mapExpanded && (
           <aside className="atlas-detail-pane">
-            {selectedStop ? (
+            {selectedPolity ? (
+              <div style={{ padding: '18px 20px', overflowY: 'auto', flex: 1 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <span className="badge-gold" style={{ background: selectedPolity.fill, color: '#FFF' }}>
+                    {selectedPolity.polityType}
+                  </span>
+                  <button className="btn btn-ghost" style={{ padding: '3px 8px', fontSize: 11.5 }} onClick={() => setSelectedPolity(null)}>
+                    Volver a {shortName(activePlace)}
+                  </button>
+                </div>
+                <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 24, margin: '4px 0 8px' }}>{selectedPolity.fullName}</h2>
+                <div style={{ fontSize: 12.8, fontWeight: 700, color: 'var(--accent)', marginBottom: 12 }}>
+                  Capital(es): {selectedPolity.capital}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="edu-fact-card">
+                    <div className="edu-fact-title"><Crown size={13} color="var(--gold)" /> Gobierno y liderazgo (siglo V a. C.)</div>
+                    <p>{selectedPolity.ruler}</p>
+                  </div>
+                  <div className="edu-fact-card">
+                    <div className="edu-fact-title"><Compass size={13} color="var(--accent)" /> Fronteras históricas y ríos</div>
+                    <p>{selectedPolity.frontiers}</p>
+                  </div>
+                  <div className="edu-fact-card" style={{ background: 'var(--bg-tint)' }}>
+                    <div className="edu-fact-title"><BookOpen size={13} color="var(--accent)" /> Contexto histórico-geográfico</div>
+                    <p>{selectedPolity.summary}</p>
+                  </div>
+                  <div className="card-soft" style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    <strong>Fuentes universitarias y cartográficas:</strong> {selectedPolity.source}. <em>Nota académica (Schwartzberg / Allchin): las fronteras en el siglo V a. C. eran zonas de influencia delimitadas por ríos principales (Gaṅgā, Yamunā, Sarabhū, Sadānīrā, Soṇa), no líneas estatales rígidas modernas.</em>
+                  </div>
+                </div>
+              </div>
+            ) : selectedStop ? (
               <div style={{ padding: '18px 20px', overflowY: 'auto', flex: 1 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                   <span className="badge-mn" style={{ background: '#E2F1F7', color: '#1F5A73' }}>

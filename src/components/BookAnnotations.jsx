@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Highlighter, StickyNote, Sparkles, Trash2, Save, X, Edit3
+  Highlighter, StickyNote, Sparkles, Trash2, Save, X, Edit3,
+  BookA, HelpCircle, Languages
 } from 'lucide-react';
+import { t } from '../utils/i18n';
 
 export const HIGHLIGHT_COLORS = [
   { id: 'gold', labelEs: 'Dorado · Clave doctrinal', labelEn: 'Gold · Key teaching', swatch: '#E9C46A' },
@@ -13,8 +15,9 @@ export const HIGHLIGHT_COLORS = [
 // Floating Kindle-like toolbar shown immediately when user selects words/phrases in a paragraph
 export function SelectionHighlighterBar({
   selectionBar, // { x, y, mn, label, lang, suttaTitle, quote, blk }
-  lang = 'es',
+  lang = 'en',
   onHighlight, // (color, openNoteAfter)
+  onStudyAction, // ('dict' | 'explain' | 'translate')
   onInspect,
   onClose
 }) {
@@ -42,18 +45,46 @@ export function SelectionHighlighterBar({
       <button
         type="button"
         className="selection-toolbar-btn"
-        title={lang === 'en' ? 'Highlight & add note' : 'Subrayar y escribir nota personal'}
+        title="Subrayar y escribir nota personal"
         onClick={() => onHighlight('gold', true)}
       >
-        <StickyNote size={13} /> {lang === 'en' ? 'Note' : 'Nota'}
+        <StickyNote size={13} /> {t(lang, 'selNote')}
       </button>
+      {onStudyAction && (
+        <>
+          <button
+            type="button"
+            className="selection-toolbar-btn"
+            title="Buscar en el Diccionario local (618 términos Pāli↔Sánscrito)"
+            onClick={() => onStudyAction('dict')}
+          >
+            <BookA size={13} /> {t(lang, 'selDict')}
+          </button>
+          <button
+            type="button"
+            className="selection-toolbar-btn"
+            title="Explicar / Interpretar con notas canónicas locales (0 IA)"
+            onClick={() => onStudyAction('explain')}
+          >
+            <HelpCircle size={13} /> {t(lang, 'selExplain')}
+          </button>
+          <button
+            type="button"
+            className="selection-toolbar-btn"
+            title="Traducir selección (comparación offline + 15 idiomas)"
+            onClick={() => onStudyAction('translate')}
+          >
+            <Languages size={13} /> {t(lang, 'selTranslate')}
+          </button>
+        </>
+      )}
       <button
         type="button"
         className="selection-toolbar-btn"
-        title={lang === 'en' ? 'Inspect Pāli & Masters' : 'Consultar en Inspector Pāli y Maestros'}
+        title="Consultar en Inspector Pāli y Maestros"
         onClick={onInspect}
       >
-        <Sparkles size={13} /> Pāli
+        <Sparkles size={13} /> {t(lang, 'selPali')}
       </button>
       <button
         type="button"

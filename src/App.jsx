@@ -2,8 +2,9 @@ import React, { useMemo, useState, useEffect } from 'react';
 import {
   Home, Search, Layers, BookOpen, MapPin, Image as ImageIcon, BookA,
   Moon, Sun, Sparkles, ArrowRight, Filter, Compass, Volume2,
-  ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle, Bookmark,
-  Highlighter, StickyNote, Info, Play
+  ChevronDown, ChevronRight, ChevronUp, MessageSquareText, X, HelpCircle, Bookmark,
+  Highlighter, StickyNote, Info, Play, Languages,
+  PanelLeftClose, PanelLeftOpen, Maximize2, Minimize2, List
 } from 'lucide-react';
 
 import bundledSuttas from './data/suttas.json';
@@ -21,7 +22,18 @@ import {
   normalizeText
 } from './utils/searchEngine';
 import { findConceptGuide, searchScholarlyNotes } from './utils/smartAdvisor';
-import { t, CHAPTER_GROUPS_EN, CHAPTER_TITLES_EN, AXES_EN } from './utils/i18n';
+import {
+  t,
+  detectDefaultAppLang,
+  SUPPORTED_UI_LANGS,
+  getChapterLocalized,
+  getChapterGroupLocalized,
+  getAxisLocalized,
+  CHAPTER_GROUPS_EN,
+  CHAPTER_TITLES_EN,
+  AXES_EN
+} from './utils/i18n';
+import { loadCachedSuttaTranslation } from './utils/localTranslatorEngine';
 
 import AtlasView from './components/AtlasView';
 import PhraseInspector from './components/PhraseInspector';
@@ -40,8 +52,12 @@ import WhatsNewModal from './components/WhatsNewModal';
 import UserOnboardingModal from './components/UserOnboardingModal';
 import MediaLectureModal from './components/MediaLectureModal';
 import StudyCloudView from './components/StudyCloudView';
+import SuttaLocalTranslatorView from './components/SuttaLocalTranslatorView';
+import SelectionStudyPopup from './components/SelectionStudyPopup';
+import CorpusBatchModal from './components/CorpusBatchModal';
 import InfoGuideView from './components/InfoGuideView';
 import HomeHubView from './components/HomeHubView';
+import TranslationLabView from './components/TranslationLabView';
 import {
   subscribeAuth,
   signInGuest,
@@ -165,16 +181,35 @@ export default function App() {
   const [showInlineNotes, setShowInlineNotes] = useState(true);
   const [showMyMarks, setShowMyMarks] = useState(true);
 
-  // Bilingual ES / EN UI + Sutta Reading Mode ('es' | 'en' | 'parallel') + Offline Sujato English Corpus
-  const [lang, setLang] = useState(() => localStorage.getItem('mn_ui_lang') || 'es');
-  const [readingLang, setReadingLang] = useState(() => localStorage.getItem('mn_read_lang') || 'es');
+  // Multilingual UI (Base: English 'en', plus 'es', 'pt', 'zh') + Sutta Reading Mode ('en' | 'es' | 'pt' | 'zh' | 'parallel')
+  const [lang, setLang] = useState(() => detectDefaultAppLang());
+  const [readingLang, setReadingLang] = useState(() => {
+    const saved = localStorage.getItem('mn_read_lang');
+    if (saved && ['en', 'es', 'pt', 'zh', 'parallel'].includes(saved)) return saved;
+    return detectDefaultAppLang();
+  });
+  const [suttaTranslatorOpen, setSuttaTranslatorOpen] = useState(false);
+  const [suttaTranslatorInitLang, setSuttaTranslatorInitLang] = useState('');
   const [showParallelPali, setShowParallelPali] = useState(true);
   const [enSuttasMap, setEnSuttasMap] = useState(null);
   const [enLoading, setEnLoading] = useState(false);
 
+  // Offline Translated Corpora (Portuguese PT-BR & Traditional Chinese ZH-TW, merged from bundled JSON + userData/corpora)
+  const [ptCorpus, setPtCorpus] = useState({});
+  const [zhCorpus, setZhCorpus] = useState({});
+  const [corpusBatchModal, setCorpusBatchModal] = useState({ open: false, lang: 'pt' });
+
+  // Local Offline Selection Study Pop-up (Dictionary · Explain · Translate — 0 AI by default!)
+  const [selectionStudyPopup, setSelectionStudyPopup] = useState(null);
+
   // Ven. Bhikkhu Bodhi BAUS Chuang Yen Videos + Bodhi Monastery MP3s + Paragraph Timestamps
   const [bodhiMedia, setBodhiMedia] = useState(null);
   const [mediaSession, setMediaSession] = useState(null);
+
+  // Multilingual Translation Lab Database (33 translators, 120 works, 193 Pāli terms, 13 cultural profiles)
+  const [translationRefDb, setTranslationRefDb] = useState(null);
+  const [translationRefLoading, setTranslationRefLoading] = useState(false);
+  const [translateLabSuttaNum, setTranslateLabSuttaNum] = useState(10);
 
   // Navigation state
   const [activeChapterNum, setActiveChapterNum] = useState(1);
@@ -194,6 +229,24 @@ export default function App() {
 
   // Right Scholarly Inspector state
   const [inspectorSelection, setInspectorSelection] = useState(null);
+
+  // Collapsible left panels (Main Sidebar + Secondary Sutta/Chapter List) for wide reading space
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('mn_sidebar_collapsed') === '1');
+  const [listPanelCollapsed, setListPanelCollapsed] = useState(() => localStorage.getItem('mn_list_panel_collapsed') === '1');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('mn_sidebar_collapsed', sidebarCollapsed ? '1' : '0');
+      localStorage.setItem('mn_list_panel_collapsed', listPanelCollapsed ? '1' : '0');
+    } catch (_) {}
+  }, [sidebarCollapsed, listPanelCollapsed]);
+
+  const isWideReading = sidebarCollapsed && listPanelCollapsed;
+  const toggleWideReading = () => {
+    const next = !isWideReading;
+    setSidebarCollapsed(next);
+    setListPanelCollapsed(next);
+  };
 
   // Inline Comment / Glossary Floating Pop-up state
   const [popup, setPopup] = useState(null); // { kind: 'note'|'glossary', x, y, mn?, note?, entry?, paraBlk? }
@@ -275,7 +328,10 @@ export default function App() {
   }, [dark]);
 
   useEffect(() => {
-    localStorage.setItem('mn_ui_lang', lang);
+    try {
+      localStorage.setItem('mn_lang', lang);
+      localStorage.setItem('mn_ui_lang', lang);
+    } catch (_) {}
   }, [lang]);
 
   useEffect(() => {
@@ -284,14 +340,90 @@ export default function App() {
 
   // Lazy-load 100% offline Bhikkhu Sujato English + Root Pāli corpus (152 suttas, CC0) on demand
   useEffect(() => {
-    if ((lang === 'en' || readingLang === 'en' || readingLang === 'parallel') && !enSuttasMap && !enLoading) {
+    if (
+      (lang === 'en' || readingLang === 'en' || readingLang === 'pt' || readingLang === 'zh' || readingLang === 'parallel' || suttaTranslatorOpen || selectionStudyPopup || corpusBatchModal.open || view === 'translate') &&
+      !enSuttasMap &&
+      !enLoading
+    ) {
       setEnLoading(true);
       fetch('./data/suttas_en_sujato.json')
         .then((r) => r.json())
         .then((d) => { setEnSuttasMap(d); setEnLoading(false); })
         .catch(() => setEnLoading(false));
     }
-  }, [lang, readingLang, enSuttasMap, enLoading]);
+  }, [lang, readingLang, suttaTranslatorOpen, selectionStudyPopup, corpusBatchModal.open, view, enSuttasMap, enLoading]);
+
+  // Lazy-load Multilingual Translation Reference DB when needed
+  useEffect(() => {
+    if (
+      (view === 'translate' || view === 'glossary' || view === 'info' || suttaTranslatorOpen || selectionStudyPopup || corpusBatchModal.open) &&
+      !translationRefDb &&
+      !translationRefLoading
+    ) {
+      setTranslationRefLoading(true);
+      fetch('./data/translation_ref_db.json')
+        .then((r) => r.json())
+        .then((d) => { setTranslationRefDb(d); setTranslationRefLoading(false); })
+        .catch(() => setTranslationRefLoading(false));
+    }
+  }, [view, suttaTranslatorOpen, selectionStudyPopup, corpusBatchModal.open, translationRefDb, translationRefLoading]);
+
+  // Load offline PT & ZH translated corpora (merges bundled public/data/suttas_pt|zh.json + persistent Electron userData/corpora)
+  useEffect(() => {
+    let cancelled = false;
+    async function loadOfflineCorpora() {
+      for (const code of ['pt', 'zh']) {
+        let merged = {};
+        try {
+          const r = await fetch(`./data/suttas_${code}.json`);
+          if (r.ok) {
+            const bundled = await r.json();
+            if (bundled && typeof bundled === 'object') merged = { ...bundled };
+          }
+        } catch (_) {}
+        try {
+          if (window.theravadaAPI?.loadLocalCorpus) {
+            const localRes = await window.theravadaAPI.loadLocalCorpus(code);
+            if (localRes?.ok && localRes.data && typeof localRes.data === 'object') {
+              merged = { ...merged, ...localRes.data };
+            }
+          }
+        } catch (_) {}
+        if (!cancelled) {
+          if (code === 'pt') setPtCorpus(merged);
+          else setZhCorpus(merged);
+        }
+      }
+    }
+    loadOfflineCorpora();
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleUpdateTranslatedCorpus = (langKey, nextObj) => {
+    if (langKey === 'zh') setZhCorpus(nextObj);
+    else setPtCorpus(nextObj);
+  };
+
+  const handleSingleSuttaCorpusSync = (langKey, mnNum, sectionsObj, modelName) => {
+    const mnStr = String(mnNum);
+    const updater = (prev) => {
+      const next = {
+        ...prev,
+        [mnStr]: {
+          num: mnNum,
+          sections: { ...(prev[mnStr]?.sections || {}), ...sectionsObj },
+          model: modelName || 'gemini-helium',
+          updatedAt: new Date().toISOString()
+        }
+      };
+      if (window.theravadaAPI?.saveLocalCorpus) {
+        window.theravadaAPI.saveLocalCorpus({ langCode: langKey, data: next }).catch(() => {});
+      }
+      return next;
+    };
+    if (langKey === 'zh') setZhCorpus(updater);
+    else setPtCorpus(updater);
+  };
 
   const switchAppLanguage = (nextLang) => {
     setLang(nextLang);
@@ -640,7 +772,9 @@ export default function App() {
               chapters: cached.data.chapters || bundledChapters,
               axes: cached.data.axes || bundledAxes,
               places: cached.data.places || bundledPlaces,
-              glossary: cached.data.glossary || bundledGlossary,
+              glossary: (cached.data.glossary && cached.data.glossary.some((g) => g.enriched) && cached.data.glossary.length >= bundledGlossary.length)
+                ? cached.data.glossary
+                : bundledGlossary,
               paraChapters: cached.data.paraChapters || bundledParaChapters
             });
           }
@@ -665,7 +799,9 @@ export default function App() {
               chapters: applied.data.chapters || bundledChapters,
               axes: applied.data.axes || bundledAxes,
               places: applied.data.places || bundledPlaces,
-              glossary: applied.data.glossary || bundledGlossary,
+              glossary: (applied.data.glossary && applied.data.glossary.some((g) => g.enriched) && applied.data.glossary.length >= bundledGlossary.length)
+                ? applied.data.glossary
+                : bundledGlossary,
               paraChapters: applied.data.paraChapters || bundledParaChapters
             });
             const freshInfo = await api.getUpdaterInfo();
@@ -770,7 +906,9 @@ export default function App() {
             chapters: res.data.chapters || bundledChapters,
             axes: res.data.axes || bundledAxes,
             places: res.data.places || bundledPlaces,
-            glossary: res.data.glossary || bundledGlossary,
+            glossary: (res.data.glossary && res.data.glossary.some((g) => g.enriched) && res.data.glossary.length >= bundledGlossary.length)
+              ? res.data.glossary
+              : bundledGlossary,
             paraChapters: res.data.paraChapters || bundledParaChapters
           });
         }
@@ -860,6 +998,16 @@ export default function App() {
     glossaryData.forEach((g) => {
       const k = normalizeText(g.term);
       if (k && !map[k]) map[k] = g;
+      if (g.sanskrit) {
+        const sk = normalizeText(g.sanskrit.split('/')[0]);
+        if (sk && !map[sk]) map[sk] = g;
+      }
+      if (g.term.includes('/')) {
+        g.term.split('/').forEach((part) => {
+          const pk = normalizeText(part);
+          if (pk && !map[pk]) map[pk] = g;
+        });
+      }
     });
     return map;
   }, [glossaryData]);
@@ -920,7 +1068,15 @@ export default function App() {
   const activeChapter = chaptersData.find((c) => c.num === activeChapterNum) || chaptersData[0];
   const activeSutta = suttasById[activeSuttaNum] || suttasData[0];
   const activeEnSutta = enSuttasMap ? enSuttasMap[String(activeSutta?.num)] : null;
-  const activeAudioLang = (view === 'library' && readingLang === 'en') || (view === 'chapters' && lang === 'en') ? 'en' : 'es';
+  const activeAudioLang = (() => {
+    if (view === 'library') {
+      if (readingLang === 'en' || readingLang === 'pt' || readingLang === 'zh') return readingLang;
+      if (readingLang === 'parallel') return lang === 'en' ? 'en' : 'es';
+      return 'es';
+    }
+    if (view === 'chapters') return lang === 'en' ? 'en' : 'es';
+    return lang === 'en' || lang === 'pt' || lang === 'zh' ? lang : 'es';
+  })();
 
   // Helper: map a Spanish passage's section numbers to exact Bhikkhu Sujato English + Root Pali sections
   const getEnglishPassageSections = (mnNum, pasBlocks) => {
@@ -940,7 +1096,7 @@ export default function App() {
     return enS.sections.filter((sec) => sec.sec >= minN && sec.sec <= maxN + 1).slice(0, 12);
   };
 
-  // Audio session queue (narrates authentic Bhikkhu Sujato English when reading in EN!)
+  // Audio session queue (narrates in the exact active reading language: EN, ES, PT, or 繁體中文!)
   const audioSession = useMemo(() => {
     if (view === 'library' && activeSutta) {
       if (readingLang === 'en' && activeEnSutta?.sections?.length) {
@@ -948,6 +1104,24 @@ export default function App() {
           .filter((sec) => sec.en)
           .map((sec) => ({ id: `sutta-en-${activeSutta.num}-${sec.sec}`, label: `§${sec.sec}`, text: sec.en }));
         return { title: `MN ${activeSutta.num} · ${activeEnSutta.titleEn || activeSutta.pali}`, items };
+      }
+      if (readingLang === 'pt' || readingLang === 'zh') {
+        const isZh = readingLang === 'zh';
+        const corpusObj = isZh ? zhCorpus : ptCorpus;
+        const cachedSecs = loadCachedSuttaTranslation(activeSutta.num, isZh ? 'zh-tw' : 'pt');
+        const corpusEntry = corpusObj?.[String(activeSutta.num)];
+        const mergedSecs = { ...cachedSecs, ...(corpusEntry?.sections || {}) };
+        const enSecs = activeEnSutta?.sections || [];
+        const esParas = activeSutta.blocks.filter((b) => b.type === 'para');
+        const keys = enSecs.length > 0
+          ? enSecs.map((s, idx) => String(s.sec ?? idx + 1))
+          : esParas.map((b, idx) => String(b.label ?? idx + 1));
+        const items = keys
+          .filter((k) => mergedSecs[k])
+          .map((k) => ({ id: `sutta-${readingLang}-${activeSutta.num}-${k}`, label: k, text: mergedSecs[k] }));
+        if (items.length > 0) {
+          return { title: `MN ${activeSutta.num} · ${corpusEntry?.title || activeSutta.pali}`, items };
+        }
       }
       const items = activeSutta.blocks
         .filter((b) => b.type === 'para')
@@ -978,7 +1152,7 @@ export default function App() {
       return { title: `Cap. ${activeChapter.num} · ${activeChapter.shortTitle || activeChapter.title}`, items };
     }
     return { title: '', items: [] };
-  }, [view, activeSutta, activeChapter, readingLang, activeEnSutta, lang, enSuttasMap]);
+  }, [view, activeSutta, activeChapter, readingLang, activeEnSutta, lang, enSuttasMap, ptCorpus, zhCorpus]);
 
   const handleAudioIndexChange = (nextIdx) => {
     setAudioIndex(nextIdx);
@@ -1152,7 +1326,7 @@ export default function App() {
     if (!rect || (rect.width === 0 && rect.height === 0)) return;
     const s = suttasById[mn];
     const suttaTitle = s ? `MN ${s.num} · ${s.pali}` : `MN ${mn}`;
-    const x = Math.min(Math.max(rect.left + rect.width / 2, 160), window.innerWidth - 160);
+    const x = Math.min(Math.max(rect.left + rect.width / 2, 235), window.innerWidth - 235);
     const y = Math.max(rect.top - 10, 62);
     setSelectionBar({ x, y, mn, label: String(blk.label), lang: paraLang, suttaTitle, quote, blk });
   };
@@ -1335,21 +1509,26 @@ export default function App() {
     if (!q) return suttasData;
     return suttasData.filter((s) => {
       const enTitle = enSuttasMap?.[String(s.num)]?.titleEn || '';
+      const ptTitle = ptCorpus?.[String(s.num)]?.title || '';
+      const zhTitle = zhCorpus?.[String(s.num)]?.title || '';
       return (
         `mn ${s.num}`.includes(q) ||
         String(s.num) === q ||
         normalizeText(s.pali).includes(q) ||
         normalizeText(s.es).includes(q) ||
         normalizeText(enTitle).includes(q) ||
+        normalizeText(ptTitle).includes(q) ||
+        zhTitle.includes(libraryFilter.trim()) ||
         normalizeText(s.summary).includes(q)
       );
     });
-  }, [libraryFilter, suttasData, enSuttasMap]);
+  }, [libraryFilter, suttasData, enSuttasMap, ptCorpus, zhCorpus]);
 
   const getSuttaSubtitle = (s) => {
-    if (lang === 'en' && enSuttasMap?.[String(s.num)]?.titleEn) {
-      return enSuttasMap[String(s.num)].titleEn;
-    }
+    const k = String(s.num);
+    if (lang === 'pt' && ptCorpus?.[k]?.title) return ptCorpus[k].title;
+    if (lang === 'zh' && zhCorpus?.[k]?.title) return zhCorpus[k].title;
+    if (lang === 'en' && enSuttasMap?.[k]?.titleEn) return enSuttasMap[k].titleEn;
     return s.es;
   };
 
@@ -1359,53 +1538,72 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {/* Left Persistent Sidebar */}
-      <aside className="sidebar">
+      {/* Left Persistent Sidebar (shrinks to 64px icon rail "botonera" instead of vanishing!) */}
+      <aside className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-brand">
-          <img src="./illustrations/app_icon.jpg" alt="Dharmachakra" />
-          <div>
-            <div className="brand-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              Majjhima Nikāya
-              <span style={{ fontSize: 9.5, fontWeight: 800, padding: '1px 5px', borderRadius: 4, background: 'var(--gold)', color: '#FFF', letterSpacing: 0.6 }}>BETA</span>
+          <img
+            src="./illustrations/app_icon.jpg"
+            alt="Dharmachakra"
+            onClick={() => sidebarCollapsed && setSidebarCollapsed(false)}
+            style={sidebarCollapsed ? { cursor: 'pointer' } : undefined}
+            title={sidebarCollapsed ? 'Expandir menú principal' : 'Majjhima Nikāya'}
+          />
+          {!sidebarCollapsed && (
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="brand-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                Majjhima Nikāya
+                <span style={{ fontSize: 9.5, fontWeight: 800, padding: '1px 5px', borderRadius: 4, background: 'var(--gold)', color: '#FFF', letterSpacing: 0.6 }}>BETA</span>
+              </div>
+              <div className="brand-sub">{t(lang, 'brandSub')}</div>
             </div>
-            <div className="brand-sub">{t(lang, 'brandSub')}</div>
-          </div>
+          )}
+          <button
+            className="panel-collapse-icon-btn"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            title={sidebarCollapsed ? 'Expandir menú principal' : 'Achicar menú a botonera'}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+          </button>
         </div>
 
         <nav className="nav-list">
-          <button className={`nav-item ${view === 'home' ? 'active' : ''}`} onClick={() => setView('home')}>
-            <Home size={16} /> {t(lang, 'navHome')}
+          <button className={`nav-item ${view === 'home' ? 'active' : ''}`} onClick={() => setView('home')} title={t(lang, 'navHome')}>
+            <Home size={16} /> <span className="nav-label">{t(lang, 'navHome')}</span>
           </button>
-          <button className={`nav-item ${view === 'search' ? 'active' : ''}`} onClick={() => setView('search')}>
-            <Search size={16} /> {t(lang, 'navSearch')}
+          <button className={`nav-item ${view === 'search' ? 'active' : ''}`} onClick={() => setView('search')} title={t(lang, 'navSearch')}>
+            <Search size={16} /> <span className="nav-label">{t(lang, 'navSearch')}</span>
             <span className="nav-badge">{t(lang, 'navSearchBadge')}</span>
           </button>
-          <button className={`nav-item ${view === 'chapters' ? 'active' : ''}`} onClick={() => setView('chapters')}>
-            <Layers size={16} /> {t(lang, 'navChapters')}
+          <button className={`nav-item ${view === 'chapters' ? 'active' : ''}`} onClick={() => setView('chapters')} title={`${t(lang, 'navChapters')} (19)`}>
+            <Layers size={16} /> <span className="nav-label">{t(lang, 'navChapters')}</span>
             <span className="nav-badge">19</span>
           </button>
-          <button className={`nav-item ${view === 'library' ? 'active' : ''}`} onClick={() => setView('library')}>
-            <BookOpen size={16} /> {t(lang, 'navLibrary')}
+          <button className={`nav-item ${view === 'library' ? 'active' : ''}`} onClick={() => setView('library')} title={`${t(lang, 'navLibrary')} (152)`}>
+            <BookOpen size={16} /> <span className="nav-label">{t(lang, 'navLibrary')}</span>
             <span className="nav-badge">152</span>
           </button>
-          <button className={`nav-item ${view === 'atlas' ? 'active' : ''}`} onClick={() => setView('atlas')}>
-            <MapPin size={16} /> {t(lang, 'navAtlas')}
+          <button className={`nav-item ${view === 'atlas' ? 'active' : ''}`} onClick={() => setView('atlas')} title={`${t(lang, 'navAtlas')} (17)`}>
+            <MapPin size={16} /> <span className="nav-label">{t(lang, 'navAtlas')}</span>
             <span className="nav-badge">17</span>
           </button>
-          <button className={`nav-item ${view === 'gallery' ? 'active' : ''}`} onClick={() => setView('gallery')}>
-            <ImageIcon size={16} /> {t(lang, 'navGallery')}
+          <button className={`nav-item ${view === 'gallery' ? 'active' : ''}`} onClick={() => setView('gallery')} title={`${t(lang, 'navGallery')} (12)`}>
+            <ImageIcon size={16} /> <span className="nav-label">{t(lang, 'navGallery')}</span>
             <span className="nav-badge">12</span>
           </button>
-          <button className={`nav-item ${view === 'glossary' ? 'active' : ''}`} onClick={() => setView('glossary')}>
-            <BookA size={16} /> {t(lang, 'navGlossary')}
-            <span className="nav-badge">580</span>
+          <button className={`nav-item ${view === 'glossary' ? 'active' : ''}`} onClick={() => setView('glossary')} title={`${t(lang, 'navGlossary')} (${glossaryData.length})`}>
+            <BookA size={16} /> <span className="nav-label">{t(lang, 'navGlossary')}</span>
+            <span className="nav-badge">{glossaryData.length}</span>
           </button>
-          <button className={`nav-item ${view === 'study' ? 'active' : ''}`} onClick={() => setView('study')}>
-            <Bookmark size={16} /> {t(lang, 'navStudy')}
+          <button className={`nav-item ${view === 'translate' ? 'active' : ''}`} onClick={() => setView('translate')} title={t(lang, 'navTranslate')}>
+            <Languages size={16} /> <span className="nav-label">{t(lang, 'navTranslate')}</span>
+            <span className="nav-badge" style={{ background: 'var(--gold-light)', color: 'var(--gold)' }}>{t(lang, 'navTranslateBadge')}</span>
+          </button>
+          <button className={`nav-item ${view === 'study' ? 'active' : ''}`} onClick={() => setView('study')} title={`${t(lang, 'navStudy')} (${highlights.length + favorites.length + personalNotes.length})`}>
+            <Bookmark size={16} /> <span className="nav-label">{t(lang, 'navStudy')}</span>
             <span className="nav-badge">{highlights.length + favorites.length + personalNotes.length}</span>
           </button>
-          <button className={`nav-item ${view === 'info' ? 'active' : ''}`} onClick={() => setView('info')}>
-            <Info size={16} /> {t(lang, 'navInfo')}
+          <button className={`nav-item ${view === 'info' ? 'active' : ''}`} onClick={() => setView('info')} title={t(lang, 'navInfo')}>
+            <Info size={16} /> <span className="nav-label">{t(lang, 'navInfo')}</span>
             <span className="nav-badge">i</span>
           </button>
         </nav>
@@ -1419,28 +1617,36 @@ export default function App() {
           <span className="sidebar-user-avatar">
             {activeUserName ? activeUserName.charAt(0).toUpperCase() : '?'}
           </span>
-          <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
-            <div style={{ fontSize: 12.2, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {activeUserName || 'Elegir usuario'}
+          {!sidebarCollapsed && (
+            <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
+              <div style={{ fontSize: 12.2, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {activeUserName || 'Elegir usuario'}
+              </div>
+              <div style={{ fontSize: 10.2, color: 'var(--ink-subtle)' }}>
+                {firebaseUser?.uid ? (firebaseUser.isAnonymous ? 'Espacio privado activo' : 'Sincronizado (email)') : 'Guardado local'}
+              </div>
             </div>
-            <div style={{ fontSize: 10.2, color: 'var(--ink-subtle)' }}>
-              {firebaseUser?.uid ? (firebaseUser.isAnonymous ? 'Espacio privado activo' : 'Sincronizado (email)') : 'Guardado local'}
-            </div>
-          </div>
+          )}
         </button>
 
         <div className="sidebar-footer">
-          <button
-            className="version-pill-btn"
-            onClick={() => setUpdateModalOpen(true)}
-            title="Actualizaciones del programa y base de datos externa"
-          >
-            {hasAnyUpdate && <span className="update-dot" />}
-            <span>v{updaterInfo.appVersion}</span>
-          </button>
+          {!sidebarCollapsed && (
+            <button
+              className="version-pill-btn"
+              onClick={() => setUpdateModalOpen(true)}
+              title="Actualizaciones del programa y base de datos externa"
+            >
+              {hasAnyUpdate && <span className="update-dot" />}
+              <span>v{updaterInfo.appVersion}</span>
+            </button>
+          )}
           <div style={{ display: 'flex', gap: 4 }}>
-            <button className="btn btn-ghost" style={{ padding: '3px 6px', fontSize: 11 }} onClick={() => setFontScale((s) => Math.max(0.85, +(s - 0.08).toFixed(2)))} title="Reducir texto">A-</button>
-            <button className="btn btn-ghost" style={{ padding: '3px 6px', fontSize: 11 }} onClick={() => setFontScale((s) => Math.min(1.3, +(s + 0.08).toFixed(2)))} title="Aumentar texto">A+</button>
+            {!sidebarCollapsed && (
+              <>
+                <button className="btn btn-ghost" style={{ padding: '3px 6px', fontSize: 11 }} onClick={() => setFontScale((s) => Math.max(0.85, +(s - 0.08).toFixed(2)))} title="Reducir texto">A-</button>
+                <button className="btn btn-ghost" style={{ padding: '3px 6px', fontSize: 11 }} onClick={() => setFontScale((s) => Math.min(1.3, +(s + 0.08).toFixed(2)))} title="Aumentar texto">A+</button>
+              </>
+            )}
             <button className="btn btn-ghost" style={{ padding: 4 }} onClick={() => setDark((d) => !d)} title="Cambiar tema claro/oscuro">
               {dark ? <Sun size={14} /> : <Moon size={14} />}
             </button>
@@ -1450,34 +1656,45 @@ export default function App() {
 
       {/* Main Column */}
       <div className="main-col">
-        <header
-          className="titlebar-drag"
-          style={window.theravadaAPI?.platform !== 'darwin' ? { paddingLeft: 18 } : undefined}
-        >
-          <div className="global-search-box">
-            <Search size={14} color="var(--ink-subtle)" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                if (view !== 'search' && e.target.value.trim().length >= 2) setView('search');
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && searchQuery.trim()) setView('search');
-              }}
-              placeholder={t(lang, 'searchPlaceholder')}
-            />
-            {searchQuery && (
+        <header className="titlebar-drag">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
+            {(view === 'library' || view === 'chapters') && (
               <button
-                type="button"
-                className="search-clear-btn"
-                title={lang === 'en' ? 'Clear search' : 'Limpiar búsqueda'}
-                onClick={() => { setSearchQuery(''); setShowConceptDrawer(false); }}
+                className={`btn ${isWideReading ? 'btn-primary' : ''}`}
+                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                onClick={toggleWideReading}
+                title={isWideReading ? 'Expandir paneles laterales' : 'Compactar paneles a botonera (Lectura amplia)'}
               >
-                <X size={13} />
+                {isWideReading ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                <span className="topbar-hide-sm">{isWideReading ? 'Expandir' : 'Amplia'}</span>
               </button>
             )}
+
+            <div className="global-search-box">
+              <Search size={14} color="var(--ink-subtle)" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  if (view !== 'search' && e.target.value.trim().length >= 2) setView('search');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchQuery.trim()) setView('search');
+                }}
+                placeholder={t(lang, 'searchPlaceholder')}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  title={lang === 'en' ? 'Clear search' : 'Limpiar búsqueda'}
+                  onClick={() => { setSearchQuery(''); setShowConceptDrawer(false); }}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1491,10 +1708,18 @@ export default function App() {
               <Info size={13} />
             </button>
 
-            {/* Bilingual ES / EN Language Switcher */}
-            <div className="lang-switch" title="Cambiar idioma / Switch language">
-              <button className={lang === 'es' ? 'active' : ''} onClick={() => switchAppLanguage('es')}>ES</button>
-              <button className={lang === 'en' ? 'active' : ''} onClick={() => switchAppLanguage('en')}>EN</button>
+            {/* 4-Language Base Switcher: EN (Base) | ES | PT | 中文 */}
+            <div className="lang-switch" title="Idioma base del programa / Base language (EN · ES · PT · 中文)">
+              {SUPPORTED_UI_LANGS.map((l) => (
+                <button
+                  key={l.code}
+                  className={lang === l.code ? 'active' : ''}
+                  onClick={() => switchAppLanguage(l.code)}
+                  title={l.label}
+                >
+                  {l.short}
+                </button>
+              ))}
             </div>
 
             {(view === 'library' || view === 'chapters') && (
@@ -2066,13 +2291,59 @@ export default function App() {
           {/* ================= VIEW 3: ENCYCLOPEDIA BY 19 CHAPTERS (CLEAN HIERARCHY) ================= */}
           {view === 'chapters' && (
             <div className="split-view">
-              <div className="list-col" style={{ width: 325 }}>
-                <div className="list-col-head">
-                  <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent)', letterSpacing: 0.8 }}>
-                    {t(lang, 'navChapters')}
+              <div className={`list-col ${listPanelCollapsed ? 'collapsed' : ''}`}>
+                {listPanelCollapsed ? (
+                  <div className="list-col-rail">
+                    <button
+                      className="panel-collapse-icon-btn"
+                      onClick={() => setListPanelCollapsed(false)}
+                      title="Expandir lista de 19 capítulos"
+                    >
+                      <PanelLeftOpen size={15} />
+                    </button>
+                    <button
+                      className="panel-collapse-icon-btn"
+                      disabled={activeChapter.num <= 1}
+                      onClick={() => { setActiveChapterNum(Math.max(1, activeChapter.num - 1)); setAudioIndex(0); }}
+                      title="Capítulo anterior"
+                    >
+                      <ChevronUp size={15} />
+                    </button>
+                    <button
+                      className="panel-collapse-icon-btn"
+                      disabled={activeChapter.num >= chaptersData.length}
+                      onClick={() => { setActiveChapterNum(Math.min(chaptersData.length, activeChapter.num + 1)); setAudioIndex(0); }}
+                      title="Capítulo siguiente"
+                    >
+                      <ChevronDown size={15} />
+                    </button>
+                    <button
+                      className="list-rail-label"
+                      onClick={() => setListPanelCollapsed(false)}
+                      title="Clic para abrir los 19 capítulos"
+                    >
+                      CAP {activeChapter.num} · 19 TEMAS
+                    </button>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                    {lang === 'en' ? '19 topics in 4 pillars · 488 passages' : '19 temas agrupados en 4 pilares · 488 pasajes'}
+                ) : (
+                <>
+                <div className="list-col-head">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent)', letterSpacing: 0.8 }}>
+                        {t(lang, 'navChapters')}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                        {lang === 'en' ? '19 topics in 4 pillars · 488 passages' : '19 temas agrupados en 4 pilares · 488 pasajes'}
+                      </div>
+                    </div>
+                    <button
+                      className="panel-collapse-icon-btn"
+                      onClick={() => setListPanelCollapsed(true)}
+                      title="Achicar lista a botonera"
+                    >
+                      <PanelLeftClose size={14} />
+                    </button>
                   </div>
                 </div>
                 <div className="list-col-scroll">
@@ -2084,10 +2355,10 @@ export default function App() {
                           fontSize: 10.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8,
                           color: 'var(--gold)', padding: '6px 9px 4px', borderBottom: '1px solid var(--border)', marginBottom: 5
                         }}>
-                          {['I', 'II', 'III', 'IV'][gi]}. {lang === 'en' ? (CHAPTER_GROUPS_EN[grpName] || grpName) : grpName}
+                          {['I', 'II', 'III', 'IV'][gi]}. {getChapterGroupLocalized(grpName, lang)}
                         </div>
                         {grpChapters.map((ch) => {
-                          const enCh = CHAPTER_TITLES_EN[ch.num];
+                          const locCh = getChapterLocalized(ch, lang);
                           return (
                           <button
                             key={ch.num}
@@ -2097,14 +2368,14 @@ export default function App() {
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
                               <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: 15, color: 'var(--ink)', lineHeight: 1.25 }}>
-                                {lang === 'en' && enCh ? enCh.title : (ch.shortTitle || ch.title)}
+                                {locCh.title}
                               </div>
                               <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--accent)', whiteSpace: 'nowrap' }}>
                                 {ch.passage_count}
                               </span>
                             </div>
                             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2, lineHeight: 1.35 }}>
-                              {lang === 'en' && enCh ? enCh.sub : ch.subtitle}
+                              {locCh.sub}
                             </div>
                           </button>
                           );
@@ -2113,10 +2384,12 @@ export default function App() {
                     );
                   })}
                 </div>
+                </>
+                )}
               </div>
 
               <div className="content-scroll">
-                <div className="reader-wrap">
+                <div className={`reader-wrap ${isWideReading || listPanelCollapsed || sidebarCollapsed ? 'wide-reading' : ''}`}>
                   <div className="sutta-hero">
                     {chapterIllustration && (
                       <img src={chapterIllustration.img} alt={chapterIllustration.title} className="sutta-banner-img" />
@@ -2321,16 +2594,60 @@ export default function App() {
           {/* ================= VIEW 4: COMPLETE LIBRARY (CLEAN COLLAPSIBLE ACCORDIONS!) ================= */}
           {view === 'library' && (
             <div className="split-view">
-              <div className="list-col" style={{ width: 325 }}>
+              <div className={`list-col ${listPanelCollapsed ? 'collapsed' : ''}`}>
+                {listPanelCollapsed ? (
+                  <div className="list-col-rail">
+                    <button
+                      className="panel-collapse-icon-btn"
+                      onClick={() => setListPanelCollapsed(false)}
+                      title="Expandir lista de 152 suttas"
+                    >
+                      <PanelLeftOpen size={15} />
+                    </button>
+                    <button
+                      className="panel-collapse-icon-btn"
+                      disabled={activeSutta.num <= 1}
+                      onClick={() => { setActiveSuttaNum(Math.max(1, activeSutta.num - 1)); setAudioIndex(0); }}
+                      title={`Sutta anterior (MN ${Math.max(1, activeSutta.num - 1)})`}
+                    >
+                      <ChevronUp size={15} />
+                    </button>
+                    <button
+                      className="panel-collapse-icon-btn"
+                      disabled={activeSutta.num >= 152}
+                      onClick={() => { setActiveSuttaNum(Math.min(152, activeSutta.num + 1)); setAudioIndex(0); }}
+                      title={`Sutta siguiente (MN ${Math.min(152, activeSutta.num + 1)})`}
+                    >
+                      <ChevronDown size={15} />
+                    </button>
+                    <button
+                      className="list-rail-label"
+                      onClick={() => setListPanelCollapsed(false)}
+                      title="Clic para abrir la lista de los 152 suttas"
+                    >
+                      MN {activeSutta.num} · 152 SUTTAS
+                    </button>
+                  </div>
+                ) : (
+                <>
                 <div className="list-col-head">
-                  <div className="global-search-box" style={{ width: '100%', marginBottom: 8 }}>
-                    <Search size={13} color="var(--ink-subtle)" />
-                    <input
-                      type="text"
-                      value={libraryFilter}
-                      onChange={(e) => setLibraryFilter(e.target.value)}
-                      placeholder={t(lang, 'filterPlaceholder')}
-                    />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                    <div className="global-search-box" style={{ flex: 1, width: 'auto' }}>
+                      <Search size={13} color="var(--ink-subtle)" />
+                      <input
+                        type="text"
+                        value={libraryFilter}
+                        onChange={(e) => setLibraryFilter(e.target.value)}
+                        placeholder={t(lang, 'filterPlaceholder')}
+                      />
+                    </div>
+                    <button
+                      className="panel-collapse-icon-btn"
+                      onClick={() => setListPanelCollapsed(true)}
+                      title="Achicar lista a botonera"
+                    >
+                      <PanelLeftClose size={14} />
+                    </button>
                   </div>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button className={`chip ${librarySort === 'axis' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLibrarySort('axis')}>{t(lang, 'sortAxis')}</button>
@@ -2372,10 +2689,10 @@ export default function App() {
                         >
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink)', lineHeight: 1.25 }}>
-                              {ax.id}. {lang === 'en' ? (AXES_EN[ax.id] || ax.title.split(':')[0]) : ax.title.split(':')[0]}
+                              {ax.id}. {getAxisLocalized(ax, lang)}
                             </div>
                             <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
-                              {ax.title.includes(':') ? ax.title.split(':')[1].trim().slice(0, 52) + '…' : ''}
+                              {lang === 'es' && ax.title.includes(':') ? ax.title.split(':')[1].trim().slice(0, 52) + '…' : ''}
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
@@ -2467,11 +2784,13 @@ export default function App() {
                     );
                   })}
                 </div>
+                </>
+                )}
               </div>
 
               {/* Sutta Full Text Reader with Inline Comment Pop-ups */}
               <div className="content-scroll">
-                <div className="reader-wrap">
+                <div className={`reader-wrap ${isWideReading || listPanelCollapsed || sidebarCollapsed ? 'wide-reading' : ''}`}>
                   <div className="sutta-hero">
                     {suttaIllustration && (
                       <img src={suttaIllustration.img} alt={suttaIllustration.title} className="sutta-banner-img" />
@@ -2528,6 +2847,28 @@ export default function App() {
                           );
                         })()}
                         <button
+                          className={`btn ${suttaTranslatorOpen ? 'btn-primary' : ''}`}
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          title="Abrir o cerrar el Traductor Local (15 idiomas, entero o párrafo a párrafo)"
+                          onClick={() => {
+                            setSuttaTranslatorInitLang('');
+                            setSuttaTranslatorOpen((v) => !v);
+                          }}
+                        >
+                          <Languages size={12} /> {suttaTranslatorOpen ? t(lang, 'closeTranslatorBtn') : t(lang, 'otherLangsBtn')}
+                        </button>
+                        <button
+                          className="btn"
+                          style={{ padding: '4px 9px', fontSize: 11.5 }}
+                          title="Abrir este sutta en el Laboratorio Multilingüe para comparar traductores"
+                          onClick={() => {
+                            setTranslateLabSuttaNum(activeSutta.num);
+                            setView('translate');
+                          }}
+                        >
+                          Lab
+                        </button>
+                        <button
                           className="btn btn-primary"
                           style={{ padding: '4px 10px', fontSize: 11.5 }}
                           onClick={() => {
@@ -2542,55 +2883,90 @@ export default function App() {
 
                     <h1>{activeSutta.num}. {activeSutta.pali}</h1>
                     <div className="subtitle">
-                      {readingLang === 'en' && activeEnSutta?.titleEn
-                        ? activeEnSutta.titleEn
-                        : readingLang === 'parallel' && activeEnSutta?.titleEn
-                          ? `${activeSutta.es} · ${activeEnSutta.titleEn}`
-                          : activeSutta.es}
+                      {readingLang === 'pt' && ptCorpus?.[String(activeSutta.num)]?.title
+                        ? ptCorpus[String(activeSutta.num)].title
+                        : readingLang === 'zh' && zhCorpus?.[String(activeSutta.num)]?.title
+                          ? zhCorpus[String(activeSutta.num)].title
+                          : readingLang === 'en' && activeEnSutta?.titleEn
+                            ? activeEnSutta.titleEn
+                            : readingLang === 'parallel' && activeEnSutta?.titleEn
+                              ? `${activeSutta.es} · ${activeEnSutta.titleEn}`
+                              : getSuttaSubtitle(activeSutta)}
                     </div>
 
-                    {/* Reading Language Mode Switcher (ES | EN Sujato Offline | Parallel ES+EN+Pāli) */}
+                    {/* Reading Language Mode Switcher (EN Base | ES | PT | 中文 | Parallel + Optional Collapsible Translator) */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
                         <button
-                          className={`chip ${readingLang === 'es' ? 'active' : ''}`}
-                          onClick={() => { setReadingLang('es'); setAudioIndex(0); }}
-                        >
-                          {t(lang, 'readModeEs')}
-                        </button>
-                        <button
-                          className={`chip ${readingLang === 'en' ? 'active' : ''}`}
-                          onClick={() => { setReadingLang('en'); setAudioIndex(0); }}
+                          className={`chip ${!suttaTranslatorOpen && readingLang === 'en' ? 'active' : ''}`}
+                          onClick={() => { setSuttaTranslatorOpen(false); setReadingLang('en'); setAudioIndex(0); }}
                         >
                           {t(lang, 'readModeEn')}
                         </button>
                         <button
-                          className={`chip ${readingLang === 'parallel' ? 'active' : ''}`}
-                          onClick={() => { setReadingLang('parallel'); setAudioIndex(0); }}
+                          className={`chip ${!suttaTranslatorOpen && readingLang === 'es' ? 'active' : ''}`}
+                          onClick={() => { setSuttaTranslatorOpen(false); setReadingLang('es'); setAudioIndex(0); }}
+                        >
+                          {t(lang, 'readModeEs')}
+                        </button>
+                        <button
+                          className={`chip ${!suttaTranslatorOpen && readingLang === 'pt' ? 'active' : ''}`}
+                          onClick={() => { setSuttaTranslatorOpen(false); setReadingLang('pt'); setAudioIndex(0); }}
+                        >
+                          {t(lang, 'readModePt')}
+                        </button>
+                        <button
+                          className={`chip ${!suttaTranslatorOpen && readingLang === 'zh' ? 'active' : ''}`}
+                          onClick={() => { setSuttaTranslatorOpen(false); setReadingLang('zh'); setAudioIndex(0); }}
+                        >
+                          {t(lang, 'readModeZh')}
+                        </button>
+                        <button
+                          className={`chip ${!suttaTranslatorOpen && readingLang === 'parallel' ? 'active' : ''}`}
+                          onClick={() => { setSuttaTranslatorOpen(false); setReadingLang('parallel'); setAudioIndex(0); }}
                         >
                           {t(lang, 'readModeParallel')}
                         </button>
                       </div>
 
-                      {readingLang === 'parallel' && (
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--ink-muted)', cursor: 'pointer' }}>
-                          <input type="checkbox" checked={showParallelPali} onChange={(e) => setShowParallelPali(e.target.checked)} />
-                          {t(lang, 'showPaliRow')}
-                        </label>
-                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        {!suttaTranslatorOpen && readingLang === 'parallel' && (
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--ink-muted)', cursor: 'pointer' }}>
+                            <input type="checkbox" checked={showParallelPali} onChange={(e) => setShowParallelPali(e.target.checked)} />
+                            {t(lang, 'showPaliRow')}
+                          </label>
+                        )}
+                        <button
+                          className={`chip ${suttaTranslatorOpen ? 'active' : ''}`}
+                          onClick={() => { setSuttaTranslatorInitLang(''); setSuttaTranslatorOpen((v) => !v); }}
+                          title="Abrir o cerrar el Traductor Local (15 idiomas)"
+                        >
+                          <Languages size={12} /> {suttaTranslatorOpen ? t(lang, 'closeTranslatorBtn') : t(lang, 'otherLangsBtn')}
+                        </button>
+                      </div>
                     </div>
 
-                    {readingLang === 'es' && activeSutta.summary && (
+                    {!suttaTranslatorOpen && readingLang === 'es' && activeSutta.summary && (
                       <div style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.54, marginTop: 10 }}>
                         {activeSutta.summary}
                       </div>
                     )}
-                    {readingLang === 'en' && (
+                    {!suttaTranslatorOpen && readingLang === 'en' && (
                       <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 8, fontWeight: 600 }}>
                         {t(lang, 'sujatoCredit')}
                       </div>
                     )}
-                    {readingLang === 'parallel' && (
+                    {!suttaTranslatorOpen && readingLang === 'pt' && (
+                      <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 8, fontWeight: 600 }}>
+                        {t(lang, 'ptCredit')}
+                      </div>
+                    )}
+                    {!suttaTranslatorOpen && readingLang === 'zh' && (
+                      <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 8, fontWeight: 600 }}>
+                        {t(lang, 'zhCredit')}
+                      </div>
+                    )}
+                    {!suttaTranslatorOpen && readingLang === 'parallel' && (
                       <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 8, fontWeight: 600 }}>
                         {t(lang, 'parallelCredit')}
                       </div>
@@ -2603,7 +2979,7 @@ export default function App() {
                   </div>
 
                   {/* MODE A: SPANISH (FULL VERBATIM WITH INLINE POP-UP NOTES & PERSONAL HIGHLIGHTS) */}
-                  {readingLang === 'es' && activeSutta.blocks.map((blk, i) => {
+                  {!suttaTranslatorOpen && readingLang === 'es' && activeSutta.blocks.map((blk, i) => {
                     if (blk.type === 'subhead') return <div key={i} className="sutta-subhead">{blk.text}</div>;
                     const labelStr = String(blk.label);
                     const domId = `sutta-p-${activeSutta.num}-${labelStr}`;
@@ -2659,7 +3035,7 @@ export default function App() {
                   })}
 
                   {/* MODE B: ENGLISH FULL TEXT (BHIKKHU SUJATO · CC0 · 100% OFFLINE + PERSONAL HIGHLIGHTS) */}
-                  {readingLang === 'en' && (
+                  {!suttaTranslatorOpen && readingLang === 'en' && (
                     enLoading || !activeEnSutta ? (
                       <div className="card-soft" style={{ textAlign: 'center', padding: 28 }}>{t(lang, 'loadingEn')}</div>
                     ) : (
@@ -2728,8 +3104,144 @@ export default function App() {
                     )
                   )}
 
+                  {/* MODE B2: PORTUGUESE (PT-BR) & TRADITIONAL CHINESE (中文) NATIVE OFFLINE READER */}
+                  {!suttaTranslatorOpen && (readingLang === 'pt' || readingLang === 'zh') && (() => {
+                    const isZh = readingLang === 'zh';
+                    const corpusObj = isZh ? zhCorpus : ptCorpus;
+                    const cachedSecs = loadCachedSuttaTranslation(activeSutta.num, isZh ? 'zh-tw' : 'pt');
+                    const corpusSecs = corpusObj?.[String(activeSutta.num)]?.sections || {};
+                    const mergedSecs = { ...cachedSecs, ...corpusSecs };
+                    const esParas = activeSutta.blocks.filter((b) => b.type === 'para');
+                    const enSecs = activeEnSutta?.sections || [];
+                    const rowSource = enSecs.length > 0
+                      ? enSecs.map((enSec, idx) => ({
+                          labelStr: String(enSec.sec ?? idx + 1),
+                          nums: [Number(enSec.sec) || idx + 1],
+                          fallbackSrc: enSec.en || enSec.pali || ''
+                        }))
+                      : esParas.map((esBlk, idx) => ({
+                          labelStr: String(esBlk.label ?? idx + 1),
+                          nums: esBlk.nums || [idx + 1],
+                          fallbackSrc: esBlk.text || ''
+                        }));
+                    const totalSecs = rowSource.length;
+                    const doneSecs = rowSource.filter((r) => Boolean(mergedSecs[r.labelStr])).length;
+                    const langLabel = isZh ? '繁體中文 (Chino Tradicional)' : 'Português (PT-BR)';
+
+                    if (doneSecs === 0) {
+                      return (
+                        <div className="card" style={{ textAlign: 'center', padding: 28 }}>
+                          <Languages size={26} color="var(--gold)" style={{ marginBottom: 8 }} />
+                          <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: 19, margin: '0 0 6px' }}>
+                            MN {activeSutta.num} aún no está generado en {langLabel}
+                          </h3>
+                          <p style={{ margin: '0 auto 14px', maxWidth: 520, fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.56 }}>
+                            Podés traducir <strong>solo este sutta ahora</strong> o lanzar el <strong>generador automático de los 152 suttas</strong> con nuestro Traductor Local Calibrado (Pāli raíz + 203 términos Pāli↔Sánscrito + guía cultural). Quedará guardado 100% offline.
+                          </p>
+                          <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              className="btn btn-primary"
+                              onClick={() => {
+                                setSuttaTranslatorInitLang(isZh ? 'zh-tw' : 'pt');
+                                setSuttaTranslatorOpen(true);
+                              }}
+                            >
+                              <Sparkles size={14} /> Traducir MN {activeSutta.num} ahora → {isZh ? '中文' : 'PT'}
+                            </button>
+                            <button
+                              className="btn"
+                              onClick={() => setCorpusBatchModal({ open: true, lang: isZh ? 'zh' : 'pt' })}
+                            >
+                              <Languages size={14} /> Generar los 152 Suttas en {isZh ? '中文' : 'Português'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div>
+                        {doneSecs < totalSecs && (
+                          <div className="card-soft" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14, padding: '9px 14px' }}>
+                            <span style={{ fontSize: 12.4, color: 'var(--ink-muted)' }}>
+                              Mostrando <strong>{doneSecs} de {totalSecs} párrafos</strong> traducidos en {langLabel}.
+                            </span>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button
+                                className="btn btn-primary"
+                                style={{ padding: '4px 10px', fontSize: 11.6 }}
+                                onClick={() => {
+                                  setSuttaTranslatorInitLang(isZh ? 'zh-tw' : 'pt');
+                                  setSuttaTranslatorOpen(true);
+                                }}
+                              >
+                                Completar MN {activeSutta.num}
+                              </button>
+                              <button
+                                className="btn"
+                                style={{ padding: '4px 10px', fontSize: 11.6 }}
+                                onClick={() => setCorpusBatchModal({ open: true, lang: isZh ? 'zh' : 'pt' })}
+                              >
+                                Generar 152 Suttas
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {rowSource.map((row) => {
+                          const { labelStr, nums, fallbackSrc } = row;
+                          const txt = mergedSecs[labelStr];
+                          if (!txt) return null;
+                          const blkObj = { label: labelStr, nums, text: txt };
+                          const pHls = highlightsByPara[`${activeSutta.num}:${labelStr}:${readingLang}`] || [];
+                          const pNotes = notesByPara[`${activeSutta.num}:${labelStr}`] || [];
+                          const isBm = bookmarkedParas.has(`${activeSutta.num}:${labelStr}`);
+                          const compKey = `${activeSutta.num}:${labelStr}:${readingLang}`;
+                          const domId = `sutta-${readingLang}-${activeSutta.num}-${labelStr}`;
+                          return (
+                            <div
+                              key={labelStr}
+                              id={domId}
+                              className={`sutta-para ${speakingItemId === domId ? 'speaking' : ''} ${isBm ? 'bookmarked' : ''} ${isBm || pHls.length || pNotes.length ? 'has-user-marks' : ''}`}
+                              style={{ fontSize: `${15.8 * fontScale}px` }}
+                              onMouseUp={() => handleParaMouseUp(activeSutta.num, blkObj, readingLang)}
+                              onClick={() => inspectParagraph(activeSutta.num, { label: labelStr, nums: blkObj.nums, text: fallbackSrc || txt })}
+                            >
+                              {renderParaActions(activeSutta.num, blkObj, readingLang)}
+                              <span className="pnum">{labelStr}.</span>
+                              {showInlineNotes && renderInlineVideoCue(activeSutta.num, labelStr)}
+                              <RichParagraphText
+                                text={txt}
+                                mn={activeSutta.num}
+                                showInlineNotes={false}
+                                showHighlights={showMyMarks}
+                                highlights={pHls}
+                                onClickHighlight={handleOpenHighlightPopup}
+                              />
+                              {showMyMarks && (
+                                <ParagraphMarginNotes
+                                  mn={activeSutta.num}
+                                  label={labelStr}
+                                  suttaTitle={`MN ${activeSutta.num} · ${activeSutta.pali}`}
+                                  notes={pNotes}
+                                  highlightNotes={pHls.filter((h) => h.note)}
+                                  composerOpen={openNoteComposerKey === compKey}
+                                  lang={lang}
+                                  onCloseComposer={() => setOpenNoteComposerKey(null)}
+                                  onAddNote={handleAddPersonalNote}
+                                  onUpdateNote={handleUpdatePersonalNote}
+                                  onDeleteNote={handleDeletePersonalNote}
+                                  onClickHighlight={handleOpenHighlightPopup}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
                   {/* MODE C: PARALLEL COMPARATIVE TRANSLATION VIEW (ES + EN + OPTIONAL ROOT PĀLI + PERSONAL HIGHLIGHTS) */}
-                  {readingLang === 'parallel' && (
+                  {!suttaTranslatorOpen && readingLang === 'parallel' && (
                     enLoading || !activeEnSutta ? (
                       <div className="card-soft" style={{ textAlign: 'center', padding: 28 }}>{t(lang, 'loadingEn')}</div>
                     ) : (
@@ -2813,6 +3325,28 @@ export default function App() {
                       </div>
                     )
                   )}
+
+                  {/* MODE D: OPTIONAL COLLAPSIBLE LOCAL TRANSLATOR (OPENED ON DEMAND FOR ANY OF 15 LANGUAGES) */}
+                  {suttaTranslatorOpen && (
+                    <SuttaLocalTranslatorView
+                      sutta={activeSutta}
+                      enSutta={activeEnSutta}
+                      enLoading={enLoading}
+                      refDb={translationRefDb}
+                      refDbLoading={translationRefLoading}
+                      fontScale={fontScale}
+                      initialOriginal={readingLang === 'en' ? 'en' : readingLang === 'es' ? 'es' : lang === 'es' ? 'es' : 'en'}
+                      initialTargetLang={suttaTranslatorInitLang}
+                      onCorpusUpdated={handleSingleSuttaCorpusSync}
+                      onOpenBatchModal={(lk) => setCorpusBatchModal({ open: true, lang: lk })}
+                      onOpenLab={(mnNum) => {
+                        setTranslateLabSuttaNum(mnNum);
+                        setView('translate');
+                      }}
+                      onClose={() => setSuttaTranslatorOpen(false)}
+                      onInspectParagraph={inspectParagraph}
+                    />
+                  )}
                 </div>
               </div>
             </div>
@@ -2831,12 +3365,32 @@ export default function App() {
 
           {/* ================= VIEW 6: PAINTED ILLUSTRATIONS GALLERY ================= */}
           {view === 'gallery' && (
-            <IllustrationsView onOpenSutta={openSutta} onOpenChapter={openChapter} />
+            <IllustrationsView lang={lang} onOpenSutta={openSutta} onOpenChapter={openChapter} />
           )}
 
           {/* ================= VIEW 7: GLOSSARY ================= */}
           {view === 'glossary' && (
-            <GlossaryView glossary={glossaryData} onSearchTerm={triggerSearch} />
+            <GlossaryView
+              lang={lang}
+              glossary={glossaryData}
+              refDb={translationRefDb}
+              onSearchTerm={triggerSearch}
+              onOpenSutta={openSutta}
+              onOpenTranslateLab={() => setView('translate')}
+            />
+          )}
+
+          {/* ================= VIEW 7B: MULTILINGUAL TRANSLATION LAB ================= */}
+          {view === 'translate' && (
+            <TranslationLabView
+              suttasData={suttasData}
+              enSuttasData={enSuttasMap}
+              refDb={translationRefDb}
+              refDbLoading={translationRefLoading || enLoading}
+              initialSuttaNum={translateLabSuttaNum}
+              onOpenSutta={openSutta}
+              onOpenCorpusBatch={(lk) => setCorpusBatchModal({ open: true, lang: lk || 'pt' })}
+            />
           )}
 
           {/* ================= VIEW 8: MY STUDY (PERSONAL BOOK NOTEBOOK + FIREBASE SYNC) ================= */}
@@ -2869,8 +3423,10 @@ export default function App() {
               lang={lang}
               appVersion={updaterInfo.appVersion}
               datasetCounts={datasetCounts}
+              refDb={translationRefDb}
               onNavigate={setView}
               onTrySearch={triggerSearch}
+              onOpenSutta={openSutta}
               onOpenWhatsNew={() => {
                 setWhatsNewContentSummary(null);
                 setWhatsNewOpen(true);
@@ -2949,8 +3505,13 @@ export default function App() {
               </div>
             ) : (
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <span className="badge-mn">Glosario Pāli–Español</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    <span className="badge-mn">Glosario Pāli–Español</span>
+                    {popup.entry.sanskrit && (
+                      <span className="badge-gold" style={{ fontSize: 10 }}>Skt: {popup.entry.sanskrit}</span>
+                    )}
+                  </div>
                   <button className="btn btn-ghost" style={{ padding: 3 }} onClick={() => setPopup(null)}>
                     <X size={15} />
                   </button>
@@ -2958,26 +3519,67 @@ export default function App() {
                 <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>
                   {popup.entry.term}
                 </div>
-                <div style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--ink)', marginBottom: 12 }}>
+                <div style={{ fontSize: 13.4, lineHeight: 1.52, color: 'var(--ink)', marginBottom: 8 }}>
                   {popup.entry.def}
                 </div>
-                <button
-                  className="btn btn-primary"
-                  style={{ width: '100%', justifyContent: 'center', fontSize: 12 }}
-                  onClick={() => triggerSearch(popup.entry.term)}
-                >
-                  <Search size={12} /> Buscar «{popup.entry.term}» con Guía Inteligente
-                </button>
+                {popup.entry.translations && (
+                  <div style={{ fontSize: 11.6, color: 'var(--ink-muted)', background: 'var(--bg-soft)', padding: '6px 8px', borderRadius: 7, marginBottom: 8, lineHeight: 1.45 }}>
+                    {popup.entry.translations.es?.nandisena && (
+                      <div><strong>Nandisena:</strong> {popup.entry.translations.es.nandisena}</div>
+                    )}
+                    {popup.entry.translations.en?.bodhi && (
+                      <div><strong>Bodhi (EN):</strong> {popup.entry.translations.en.bodhi}</div>
+                    )}
+                    {popup.entry.translations.zh?.trad && (
+                      <div><strong>Chino:</strong> {popup.entry.translations.zh.trad} {popup.entry.translations.zh.pinyin ? `(${popup.entry.translations.zh.pinyin})` : ''}</div>
+                    )}
+                  </div>
+                )}
+                {popup.entry.trap && (
+                  <div style={{ fontSize: 11.5, color: '#92400e', background: 'rgba(180,83,9,0.08)', padding: '6px 8px', borderRadius: 7, marginBottom: 8, lineHeight: 1.42 }}>
+                    <strong>⚠ Cuidado:</strong> {popup.entry.trap.replace(/\*\*/g, '').replace(/\*/g, '')}
+                  </div>
+                )}
+                {popup.entry.examples?.[0] && (
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', borderLeft: '2px solid var(--gold)', paddingLeft: 8, marginBottom: 10, lineHeight: 1.42 }}>
+                    <strong>MN {popup.entry.examples[0].mn}{popup.entry.examples[0].sec ? `.§${popup.entry.examples[0].sec}` : ''}:</strong> «{popup.entry.examples[0].es}»
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    className="btn btn-primary"
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11.8 }}
+                    onClick={() => triggerSearch(popup.entry.term.split('/')[0].trim())}
+                  >
+                    <Search size={12} /> Buscar pasajes
+                  </button>
+                  <button
+                    className="btn"
+                    style={{ fontSize: 11.8 }}
+                    onClick={() => {
+                      setPopup(null);
+                      setView('glossary');
+                    }}
+                  >
+                    Ver Glosario
+                  </button>
+                </div>
               </div>
             )}
           </div>
         </>
       )}
-      {/* ================= FLOATING SELECTION HIGHLIGHTER BAR & HIGHLIGHT EDITOR ================= */}
+      {/* ================= FLOATING SELECTION HIGHLIGHTER BAR & LOCAL STUDY ENGINE ================= */}
       <SelectionHighlighterBar
         selectionBar={selectionBar}
         lang={lang}
         onHighlight={handleCreateHighlightFromSelection}
+        onStudyAction={(mode) => {
+          if (!selectionBar) return;
+          setSelectionStudyPopup({ ...selectionBar, mode });
+          window.getSelection()?.removeAllRanges();
+          setSelectionBar(null);
+        }}
         onInspect={() => {
           if (!selectionBar) return;
           inspectParagraph(selectionBar.mn, selectionBar.blk, true, selectionBar.quote);
@@ -2988,6 +3590,33 @@ export default function App() {
           window.getSelection()?.removeAllRanges();
           setSelectionBar(null);
         }}
+      />
+
+      <SelectionStudyPopup
+        studyPopup={selectionStudyPopup}
+        sutta={selectionStudyPopup ? suttasById[selectionStudyPopup.mn] : activeSutta}
+        enSutta={selectionStudyPopup ? enSuttasMap?.[String(selectionStudyPopup.mn)] : activeEnSutta}
+        ptSutta={selectionStudyPopup ? ptCorpus?.[String(selectionStudyPopup.mn)] : null}
+        zhSutta={selectionStudyPopup ? zhCorpus?.[String(selectionStudyPopup.mn)] : null}
+        notesBySutta={notesData}
+        glossaryData={glossaryData}
+        refDb={translationRefDb}
+        paraIndex={paraIndex}
+        onClose={() => setSelectionStudyPopup(null)}
+        onOpenSutta={openSutta}
+        onSearchTerm={triggerSearch}
+      />
+
+      <CorpusBatchModal
+        isOpen={corpusBatchModal.open}
+        initialLang={corpusBatchModal.lang}
+        suttasData={suttasData}
+        enSuttasMap={enSuttasMap}
+        refDb={translationRefDb}
+        ptCorpus={ptCorpus}
+        zhCorpus={zhCorpus}
+        onUpdateCorpus={handleUpdateTranslatedCorpus}
+        onClose={() => setCorpusBatchModal((m) => ({ ...m, open: false }))}
       />
 
       <HighlightEditorPopup

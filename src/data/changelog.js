@@ -2,6 +2,58 @@
 
 export const CHANGELOG = [
   {
+    version: '2.6.0-beta.6',
+    date: '2026-12-26',
+    headlineEs: '4 Idiomas Offline (EN · ES · PT · 中文), Clases de Ven. Bhikkhu Bodhi, Traductor Calibrado y Audio Multilingüe',
+    headlineEn: '4 Offline Languages (EN · ES · PT · 中文), Ven. Bhikkhu Bodhi Lectures, Calibrated Translator & Multilingual Audio',
+    items: [
+      {
+        icon: 'languages',
+        titleEs: '4 Idiomas Nativos Offline (English base · Español · Português 152/152 · 繁體中文 96/152)',
+        titleEn: '4 Native Offline Languages (English Base · Spanish · Portuguese 152/152 · Traditional Chinese 96/152)',
+        descEs: 'Cambiá toda la interfaz y la lectura entre Inglés, Español, Portugués (152 suttas completos) y Chino Tradicional (MN 1–96 + MN 121; los 55 restantes llegarán solos por OTA), con títulos traducidos y alineación 1-a-1 con el Pāli raíz.',
+        descEn: 'Switch the full interface and reading mode across English, Spanish, Portuguese (all 152 suttas), and Traditional Chinese (96 suttas + 55 arriving automatically via OTA), aligned 1-to-1 with the Pāli root text.',
+        actionLabelEs: 'Abrir Biblioteca',
+        actionLabelEn: 'Open Library',
+        action: { type: 'view', view: 'library' }
+      },
+      {
+        icon: 'sparkles',
+        titleEs: 'Traductor Local Calibrado (15 idiomas · 36 Traductores · 134 Obras · 203 Términos Pāli↔Sánscrito)',
+        titleEn: 'Doctrinally Calibrated Translation Engine (15 Languages · 36 Translators · 134 Works · 203 Pāli↔Sanskrit Terms)',
+        descEs: 'Traducí suttas enteros o párrafo a párrafo con Pāli raíz, equivalencias Pāli↔Sánscrito, 13 perfiles culturales (incluidas lenguas sin conjugación verbal como chino) y Laboratorio comparador con auditor doctrinal.',
+        descEn: 'Translate full suttas or paragraph-by-paragraph anchored on Pāli root, Pāli↔Sanskrit cognates, 13 cultural/grammatical profiles, and a 3-column Translation Lab with automated doctrinal auditing.',
+        actionLabelEs: 'Abrir Laboratorio',
+        actionLabelEn: 'Open Translation Lab',
+        action: { type: 'view', view: 'translate' }
+      },
+      {
+        icon: 'masters',
+        titleEs: '344 Videos BAUS Chuang Yen + 121 Audios MP3 de Ven. Bhikkhu Bodhi (1.286 timestamps inline)',
+        titleEn: '344 BAUS Chuang Yen Videos + 121 Bodhi Monastery MP3s by Ven. Bhikkhu Bodhi (1,286 Inline Timestamps)',
+        descEs: 'Reproductor pop-up integrado y marcas clicables directamente sobre cada párrafo para escuchar la explicación exacta de Ven. Bhikkhu Bodhi en 108 suttas.',
+        descEn: 'Integrated pop-up player and clickable inline paragraph timestamps linking straight to Ven. Bhikkhu Bodhi’s exact explanation across 108 suttas.'
+      },
+      {
+        icon: 'highlighter',
+        titleEs: 'Audio Neural en los 4 Idiomas + Menú de Selección 100% Offline (Diccionario · Explicar · Traducir)',
+        titleEn: 'Multilingual Neural Audio (EN/ES/PT/中文) + 100% Offline Selection Study Toolbar',
+        descEs: 'Escuchá cualquier sutta en Inglés, Español, Portugués o Chino Tradicional con voces neurales nativas. Además, al seleccionar cualquier texto podés consultar Diccionario, Explicar o Traducir sin depender de IA.',
+        descEn: 'Listen to suttas in English, Spanish, Portuguese, or Traditional Chinese with native neural voices, plus an offline-first selection pop-up (Dictionary · Explain · Translate).'
+      },
+      {
+        icon: 'database',
+        titleEs: 'Glosario Pāli Enriquecido (618 términos), Paneles tipo Botonera y Manual Completo',
+        titleEn: 'Enriched Pāli Glossary (618 Terms), Slim Icon-Rail Panels & Complete Manual',
+        descEs: 'Glosario depurado con 248 fichas en 7 idiomas + Sánscrito y 600 citas del MN, paneles izquierdos minimizables para máxima lectura en cualquier monitor y Manual Completo con explorador de las 36 fuentes y 134 obras.',
+        descEn: 'Cleaned 618-term glossary with 248 7-language + Sanskrit entries, collapsible slim icon-rail panels for any screen size, and a Complete Manual with full source explorer.',
+        actionLabelEs: 'Ver Glosario (618)',
+        actionLabelEn: 'Open Glossary (618)',
+        action: { type: 'view', view: 'glossary' }
+      }
+    ]
+  },
+  {
     version: '2.6.0-beta.5',
     date: '2026-12-25',
     headlineEs: 'Tu Espacio Personal por Usuario (sin contraseña) + Edición Bilingüe y Atlas HD',

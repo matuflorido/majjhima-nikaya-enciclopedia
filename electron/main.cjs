@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, session, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -15,7 +15,7 @@ try {
 
 const GITHUB_OWNER = 'matuflorido';
 const GITHUB_REPO = 'majjhima-nikaya-enciclopedia';
-const BUNDLED_CONTENT_VERSION = '2026.12.25.2';
+const BUNDLED_CONTENT_VERSION = '2026.12.26.1';
 const DEFAULT_CONTENT_MANIFEST_URL =
   'https://majjhima-enciclopedia.web.app/content-bundle/content-manifest.json';
 
@@ -247,16 +247,37 @@ ipcMain.handle('tts:synthesize', async (_, { text, engine = 'edge', voice = 'es-
       return { ok: true, dataUrl: `data:audio/mpeg;base64,${buf.toString('base64')}`, fromCache: false, chars: spoken.length };
     }
 
-    // Default: Free Unlimited Microsoft Edge Neural TTS
-    const tts = new MsEdgeTTS();
-    await tts.setMetadata(voice || 'es-AR-TomasNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-    const { audioStream } = tts.toStream(spoken);
-    const chunks = [];
-    for await (const chunk of audioStream) chunks.push(chunk);
-    const buf = Buffer.concat(chunks);
-    if (buf.length < 200) return { ok: false, error: 'El servicio de voz neural devolvió audio vacío.' };
-    fs.writeFileSync(cacheFile, buf);
-    return { ok: true, dataUrl: `data:audio/mpeg;base64,${buf.toString('base64')}`, fromCache: false, chars: spoken.length };
+    // Default: Free Unlimited Microsoft Edge Neural TTS (with automatic verified fallback per language)
+    const fallbackByPrefix = {
+      'en-': 'en-US-GuyNeural',
+      'pt-': 'pt-BR-AntonioNeural',
+      'zh-': 'zh-TW-HsiaoChenNeural',
+      'es-': 'es-AR-TomasNeural'
+    };
+    const primaryVoice = voice || 'es-AR-TomasNeural';
+    const prefix = primaryVoice.slice(0, 3);
+    const fallbackVoice = fallbackByPrefix[prefix] || 'es-AR-TomasNeural';
+    const candidates = primaryVoice === fallbackVoice ? [primaryVoice] : [primaryVoice, fallbackVoice];
+
+    let lastErr = null;
+    for (const vName of candidates) {
+      try {
+        const tts = new MsEdgeTTS();
+        await tts.setMetadata(vName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+        const { audioStream } = tts.toStream(spoken);
+        const chunks = [];
+        for await (const chunk of audioStream) chunks.push(chunk);
+        const buf = Buffer.concat(chunks);
+        if (buf.length >= 200) {
+          fs.writeFileSync(cacheFile, buf);
+          return { ok: true, dataUrl: `data:audio/mpeg;base64,${buf.toString('base64')}`, fromCache: false, chars: spoken.length };
+        }
+        lastErr = new Error('El servicio de voz neural devolvió audio vacío.');
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    return { ok: false, error: `No se pudo generar el audio (${lastErr?.message || 'error desconocido'}). Podés cambiar a "Sistema Offline".` };
   } catch (err) {
     return { ok: false, error: `No se pudo generar el audio (${err.message}). Podés cambiar a "Voz del sistema (Offline)".` };
   }
@@ -518,6 +539,450 @@ ipcMain.handle('theravada:fetchTranslationsIndex', async (_, mnNum) => {
     return payload;
   } catch (err) {
     return { ok: false, error: `Sin conexión con SuttaCentral: ${err.message}` };
+  }
+});
+
+// ============ MULTILINGUAL TRANSLATION LAB IPC HANDLERS ============
+function mapAppLangToScLangs(code) {
+  const c = String(code || '').toLowerCase();
+  if (c === 'zh' || c === 'zh-tw' || c === 'zh-cn') return ['zh', 'lzh'];
+  if (c === 'ja') return ['jpn', 'ja'];
+  if (c === 'ko') return ['ko', 'kor'];
+  if (c === 'th') return ['th', 'tha'];
+  if (c === 'my') return ['my', 'mya'];
+  if (c === 'vi') return ['vi', 'vie'];
+  if (c === 'ar') return ['ar', 'ara'];
+  if (c === 'he') return ['he', 'heb'];
+  if (c === 'ru') return ['ru', 'rus'];
+  if (c === 'pl') return ['pl', 'pol'];
+  if (c === 'cs') return ['cs', 'ces'];
+  return [c];
+}
+
+// Fetch ALL available human translations for a given MN sutta & target language on SuttaCentral
+ipcMain.handle('theravada:fetchSuttaCentralLang', async (_, { mnNum, langCode } = {}) => {
+  const num = parseInt(mnNum, 10);
+  if (!num || num < 1 || num > 152) return { ok: false, error: 'Número de MN inválido' };
+
+  const cacheKey = `sc_suttaplex_all_mn${num}_v1`;
+  let plex = readCache(cacheKey);
+  if (!plex) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      const res = await fetch(`https://suttacentral.net/api/suttaplex/mn${num}`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'MajjhimaEnciclopediaTheravada/2.6-beta' }
+      });
+      clearTimeout(timeout);
+      if (!res.ok) return { ok: false, error: `SuttaCentral HTTP ${res.status}` };
+      const arr = await res.json();
+      plex = Array.isArray(arr) ? arr[0] : arr;
+      writeCache(cacheKey, plex);
+    } catch (err) {
+      return { ok: false, error: `Sin conexión con SuttaCentral: ${err.message}` };
+    }
+  }
+
+  const scLangs = mapAppLangToScLangs(langCode);
+  const allTranslations = (plex?.translations || []).map((t) => ({
+    lang: t.lang || '',
+    langName: t.lang_name || t.lang || '',
+    author: t.author || t.author_uid || 'Traductor',
+    authorUid: t.author_uid || '',
+    segmented: Boolean(t.segmented),
+    pub: t.publication_date || '',
+    url: `https://suttacentral.net/mn${num}/${t.lang}/${t.author_uid}`
+  }));
+
+  const matched = langCode
+    ? allTranslations.filter((t) => scLangs.includes(String(t.lang).toLowerCase()))
+    : allTranslations;
+
+  return {
+    ok: true,
+    mn: num,
+    originalTitle: plex?.original_title || '',
+    translatedTitle: plex?.translated_title || '',
+    matched,
+    totalLanguages: new Set(allTranslations.map((t) => t.lang)).size,
+    totalTranslations: allTranslations.length
+  };
+});
+
+// Fetch the actual text of a specific human translation on SuttaCentral (segmented bilara OR legacy HTML)
+ipcMain.handle('theravada:fetchSuttaCentralText', async (_, { mnNum, langCode, authorUid, segmented } = {}) => {
+  const num = parseInt(mnNum, 10);
+  if (!num || num < 1 || num > 152 || !authorUid || !langCode) {
+    return { ok: false, error: 'Parámetros inválidos para cargar traducción de SuttaCentral' };
+  }
+
+  const cacheKey = `sc_text_mn${num}_${langCode}_${authorUid}_v1`;
+  const cached = readCache(cacheKey);
+  if (cached) return { ...cached, fromCache: true };
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 14000);
+    let paragraphs = [];
+
+    if (segmented) {
+      const url = `https://suttacentral.net/api/bilarasuttas/mn${num}/${encodeURIComponent(authorUid)}?lang=${encodeURIComponent(langCode)}`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'MajjhimaEnciclopediaTheravada/2.6-beta' }
+      });
+      if (res.ok) {
+        const bilara = await res.json();
+        const trans = bilara.translation_text || {};
+        const root = bilara.root_text || {};
+        const keys = bilara.keys_order || Object.keys(trans);
+        const bySec = new Map();
+        for (const k of keys) {
+          const m = k.match(/^mn\d+:(\d+)\./);
+          const sec = m ? parseInt(m[1], 10) : 0;
+          const txt = (trans[k] || '').trim();
+          const pali = (root[k] || '').trim();
+          if (!txt) continue;
+          if (!bySec.has(sec)) bySec.set(sec, { sec, texts: [], palis: [] });
+          bySec.get(sec).texts.push(txt);
+          if (pali) bySec.get(sec).palis.push(pali);
+        }
+        paragraphs = Array.from(bySec.values()).map((g) => ({
+          sec: g.sec,
+          text: g.texts.join(' '),
+          pali: g.palis.join(' ')
+        }));
+      }
+    }
+
+    if (paragraphs.length === 0) {
+      const url = `https://suttacentral.net/api/suttas/mn${num}/${encodeURIComponent(authorUid)}?lang=${encodeURIComponent(langCode)}`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'MajjhimaEnciclopediaTheravada/2.6-beta' }
+      });
+      if (!res.ok) {
+        clearTimeout(timeout);
+        return { ok: false, error: `SuttaCentral respondió HTTP ${res.status}` };
+      }
+      const data = await res.json();
+      const rawHtml = data?.translation?.text || '';
+      const blocks = rawHtml.match(/<(p|h[1-4]|blockquote)[^>]*>[\s\S]*?<\/\1>/gi) || [];
+      let secIdx = 0;
+      for (const b of blocks) {
+        const clean = stripHtml(b).replace(/\s+/g, ' ').trim();
+        if (clean.length < 3) continue;
+        paragraphs.push({ sec: secIdx++, text: clean, pali: '' });
+      }
+      if (paragraphs.length === 0 && rawHtml) {
+        const fallbackText = stripHtml(rawHtml).replace(/\s+/g, ' ').trim();
+        if (fallbackText) paragraphs.push({ sec: 0, text: fallbackText, pali: '' });
+      }
+    }
+
+    clearTimeout(timeout);
+    const payload = {
+      ok: true,
+      mn: num,
+      lang: langCode,
+      authorUid,
+      url: `https://suttacentral.net/mn${num}/${langCode}/${authorUid}`,
+      paragraphs: paragraphs.slice(0, 260)
+    };
+    writeCache(cacheKey, payload);
+    return payload;
+  } catch (err) {
+    return {
+      ok: false,
+      error: err.name === 'AbortError'
+        ? 'Tiempo de espera agotado al descargar la traducción.'
+        : `Error al descargar traducción: ${err.message}`
+    };
+  }
+});
+
+// Generic uncalibrated machine-translation baseline (0 API key — MyMemory primary + Lingva / Google fallback)
+function splitIntoChunks(text, maxChars) {
+  const chunks = [];
+  const paragraphs = String(text || '').split(/\n+/);
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) continue;
+    if (trimmed.length <= maxChars) {
+      chunks.push(trimmed);
+      continue;
+    }
+    const sentences = trimmed.match(/[^.!?。！？;]+[.!?。！？;]*\s*/g) || [trimmed];
+    let buf = '';
+    for (const s of sentences) {
+      if ((buf + s).length > maxChars && buf) {
+        chunks.push(buf.trim());
+        buf = s;
+      } else if (s.length > maxChars) {
+        if (buf) { chunks.push(buf.trim()); buf = ''; }
+        for (let i = 0; i < s.length; i += maxChars) {
+          chunks.push(s.slice(i, i + maxChars).trim());
+        }
+      } else {
+        buf += s;
+      }
+    }
+    if (buf.trim()) chunks.push(buf.trim());
+  }
+  return chunks;
+}
+
+ipcMain.handle('translate:runGenericBaseline', async (_, { text, sourceLang = 'es', targetLang = 'pt' } = {}) => {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return { ok: false, error: 'No hay texto para traducir.' };
+
+  const tlCode = String(targetLang || 'pt').toLowerCase();
+  const sl = sourceLang === 'pali' || sourceLang === 'auto' ? 'es' : String(sourceLang).toLowerCase();
+
+  const mmMap = {
+    'zh-tw': 'zh-TW', 'zh-cn': 'zh-CN', 'zh': 'zh-TW',
+    'pt': 'pt-BR', 'es': 'es', 'en': 'en', 'fr': 'fr', 'de': 'de',
+    'it': 'it', 'vi': 'vi', 'th': 'th', 'ja': 'ja', 'ko': 'ko',
+    'my': 'my', 'ru': 'ru', 'ar': 'ar'
+  };
+  const gMap = {
+    'zh-tw': 'zh-TW', 'zh-cn': 'zh-CN', 'zh': 'zh-TW',
+    'pt': 'pt', 'es': 'es', 'en': 'en', 'fr': 'fr', 'de': 'de',
+    'it': 'it', 'vi': 'vi', 'th': 'th', 'ja': 'ja', 'ko': 'ko',
+    'my': 'my', 'ru': 'ru', 'ar': 'ar'
+  };
+
+  // 1) Primary: MyMemory Free Public API (official documented API, avoids Google GTX HTTP 429)
+  try {
+    const mmTarget = mmMap[tlCode] || tlCode;
+    const chunks = splitIntoChunks(cleanText, 410).slice(0, 12);
+    const out = [];
+    for (const chunk of chunks) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(sl)}|${encodeURIComponent(mmTarget)}`;
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error(`MyMemory HTTP ${res.status}`);
+      const data = await res.json();
+      if (data?.responseStatus && Number(data.responseStatus) >= 400 && Number(data.responseStatus) !== 200) {
+        throw new Error(data?.responseDetails || `MyMemory status ${data.responseStatus}`);
+      }
+      const tr = String(data?.responseData?.translatedText || '').trim();
+      if (!tr || tr.toUpperCase().includes('MYMEMORY WARNING')) {
+        throw new Error(tr || 'MyMemory sin respuesta');
+      }
+      out.push(tr);
+    }
+    return {
+      ok: true,
+      engine: 'MyMemory Traductor Genérico (sin índice doctrinal)',
+      text: out.join('\n\n').trim()
+    };
+  } catch (mmErr) {
+    // 2) Fallback: Lingva Translate public API
+    try {
+      const lTarget = gMap[tlCode] || tlCode;
+      const chunks = splitIntoChunks(cleanText, 900).slice(0, 6);
+      const out = [];
+      for (const chunk of chunks) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12000);
+        const url = `https://lingva.ml/api/v1/${encodeURIComponent(sl)}/${encodeURIComponent(lTarget)}/${encodeURIComponent(chunk)}`;
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeout);
+        if (!res.ok) throw new Error(`Lingva HTTP ${res.status}`);
+        const data = await res.json();
+        if (!data?.translation) throw new Error('Lingva vacío');
+        out.push(String(data.translation).trim());
+      }
+      return {
+        ok: true,
+        engine: 'Lingva Traductor Genérico (sin índice doctrinal)',
+        text: out.join('\n\n').trim()
+      };
+    } catch (lingvaErr) {
+      // 3) Final Fallback: Google GTX with browser UA & gentle delay
+      try {
+        const gTarget = gMap[tlCode] || tlCode;
+        const chunks = splitIntoChunks(cleanText, 1200).slice(0, 5);
+        const out = [];
+        for (let i = 0; i < chunks.length; i++) {
+          if (i > 0) await new Promise((r) => setTimeout(r, 350));
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 12000);
+          const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(gTarget)}&dt=t&q=${encodeURIComponent(chunks[i])}`;
+          const res = await fetch(url, {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36' }
+          });
+          clearTimeout(timeout);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const json = await res.json();
+          const tr = Array.isArray(json?.[0])
+            ? json[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('')
+            : '';
+          out.push(tr);
+        }
+        return {
+          ok: true,
+          engine: 'Google Translate Genérico (sin índice doctrinal)',
+          text: out.join('\n\n').trim()
+        };
+      } catch (gErr) {
+        return {
+          ok: false,
+          error: `Todos los traductores gratuitos alcanzaron límite temporal (MyMemory: ${mmErr.message} · Google: ${gErr.message}). Podés probar el botón "A vs B con Gemini Helium" o pegar un traductor externo.`
+        };
+      }
+    }
+  }
+});
+
+// List live Gemini models enabled for the user's API key
+ipcMain.handle('translate:listGeminiModels', async (_, apiKey) => {
+  const key = String(apiKey || '').trim();
+  if (!key) return { ok: false, error: 'Ingresá tu API key de Gemini primero.' };
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(key)}`, {
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data?.error?.message || `Gemini HTTP ${res.status}` };
+    const models = (data?.models || [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => ({
+        id: String(m.name || '').replace(/^models\//, ''),
+        displayName: m.displayName || String(m.name || '').replace(/^models\//, '')
+      }))
+      .filter((m) => m.id.startsWith('gemini'));
+    return { ok: true, models };
+  } catch (err) {
+    return { ok: false, error: `No se pudieron listar los modelos: ${err.message}` };
+  }
+});
+
+// Calibrated AI Translation directly in app (supports user's own Gemini, OpenAI, Anthropic, or local Ollama — key never stored in main process)
+ipcMain.handle('translate:runAI', async (_, { provider, model, apiKey, ollamaUrl, systemPrompt, userPrompt, temperature = 0.2 } = {}) => {
+  const prov = String(provider || 'gemini').toLowerCase();
+  if (!userPrompt || !String(userPrompt).trim()) {
+    return { ok: false, error: 'Prompt vacío.' };
+  }
+  if (prov !== 'ollama' && !String(apiKey || '').trim()) {
+    return { ok: false, error: `Ingresá tu API key de ${prov.toUpperCase()} (se guarda solo localmente en tu Mac) o usá Ollama local / Copiar Prompt.` };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 90000);
+
+    if (prov === 'gemini') {
+      const m = model || 'gemini-helium';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: systemPrompt ? { parts: [{ text: systemPrompt }] } : undefined,
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: { temperature }
+        })
+      });
+      clearTimeout(timeout);
+      const data = await res.json();
+      if (!res.ok) return { ok: false, error: data?.error?.message || `Gemini HTTP ${res.status}` };
+      const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+      return { ok: true, engine: `Gemini (${m})`, text };
+    }
+
+    if (prov === 'openai') {
+      const m = model || 'gpt-4o-mini';
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey.trim()}`
+        },
+        body: JSON.stringify({
+          model: m,
+          temperature,
+          messages: [
+            ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      });
+      clearTimeout(timeout);
+      const data = await res.json();
+      if (!res.ok) return { ok: false, error: data?.error?.message || `OpenAI HTTP ${res.status}` };
+      const text = (data?.choices?.[0]?.message?.content || '').trim();
+      return { ok: true, engine: `OpenAI (${m})`, text };
+    }
+
+    if (prov === 'anthropic') {
+      const m = model || 'claude-sonnet-4-20250514';
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey.trim(),
+          'anthropic-version': '2023-06-01'
+        },
+        body: JSON.stringify({
+          model: m,
+          max_tokens: 4096,
+          temperature,
+          system: systemPrompt || undefined,
+          messages: [{ role: 'user', content: userPrompt }]
+        })
+      });
+      clearTimeout(timeout);
+      const data = await res.json();
+      if (!res.ok) return { ok: false, error: data?.error?.message || `Anthropic HTTP ${res.status}` };
+      const text = (data?.content || []).map((c) => c.text || '').join('').trim();
+      return { ok: true, engine: `Claude (${m})`, text };
+    }
+
+    if (prov === 'ollama') {
+      const m = model || 'qwen2.5:14b';
+      const base = String(ollamaUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+      const res = await fetch(`${base}/api/chat`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: m,
+          stream: false,
+          options: { temperature },
+          messages: [
+            ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      });
+      clearTimeout(timeout);
+      const data = await res.json();
+      if (!res.ok) return { ok: false, error: data?.error || `Ollama HTTP ${res.status}` };
+      const text = (data?.message?.content || '').trim();
+      return { ok: true, engine: `Ollama local (${m})`, text };
+    }
+
+    clearTimeout(timeout);
+    return { ok: false, error: `Proveedor no soportado: ${prov}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err.name === 'AbortError'
+        ? 'Tiempo de espera agotado (90s) esperando respuesta del modelo.'
+        : `Error al conectar con ${prov}: ${err.message}`
+    };
   }
 });
 
@@ -873,6 +1338,57 @@ ipcMain.handle('updater:applyContentUpdate', async (_, { manifestUrl, manifest }
     return { ok: true, manifest: remoteManifest, data: parsed };
   } catch (err) {
     return { ok: false, error: `No se pudo aplicar la actualización de contenidos: ${err.message}` };
+  }
+});
+
+// =========================================================================
+// PERSISTENT OFFLINE TRANSLATED CORPORA (e.g. suttas_pt.json, suttas_zh.json)
+// Saved inside app userData/corpora so large 152-sutta corpora never hit 5MB localStorage limits!
+// =========================================================================
+function getCorpusFilePath(langCode) {
+  const safe = String(langCode || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  if (!safe) throw new Error('Idioma inválido.');
+  const dir = path.join(app.getPath('userData'), 'corpora');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `suttas_${safe}.json`);
+}
+
+ipcMain.handle('corpus:loadLocal', async (_, langCode) => {
+  try {
+    const filePath = getCorpusFilePath(langCode);
+    if (!fs.existsSync(filePath)) return { ok: true, data: null };
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    return { ok: true, data: JSON.parse(raw), path: filePath };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('corpus:saveLocal', async (_, { langCode, data } = {}) => {
+  try {
+    const filePath = getCorpusFilePath(langCode);
+    const tmp = `${filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data), 'utf-8');
+    fs.renameSync(tmp, filePath);
+    return { ok: true, path: filePath };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('corpus:exportJson', async (_, { langCode, data } = {}) => {
+  try {
+    const safe = String(langCode || 'pt').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const res = await dialog.showSaveDialog({
+      title: `Guardar corpus traducido (suttas_${safe}.json)`,
+      defaultPath: `suttas_${safe}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(res.filePath, JSON.stringify(data), 'utf-8');
+    return { ok: true, path: res.filePath };
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
 });
 

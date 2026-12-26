@@ -242,15 +242,25 @@ export default function StudyCloudView({
         <div className="sutta-hero" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
           <div>
             <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.3, textTransform: 'uppercase', color: 'var(--gold)' }}>
-              {lang === 'en' ? 'Personal Study Book · Offline + Firebase Sync' : 'Tu Libro Propio · Subrayados, Marcadores y Notas'}
+              {lang === 'zh'
+                ? '個人修學筆記 · 離線 + Firebase 雲端同步'
+                : lang === 'pt'
+                ? 'Meu Livro Próprio · Destaques, Marcadores e Notas'
+                : lang === 'en'
+                ? 'Personal Study Book · Offline + Firebase Sync'
+                : 'Tu Libro Propio · Subrayados, Marcadores y Notas'}
             </div>
             <h1 style={{ fontSize: 28, margin: '4px 0 4px' }}>
               {activeUserName
-                ? (lang === 'en' ? `${activeUserName}’s Study Notebook` : `Cuaderno de ${activeUserName}`)
-                : (lang === 'en' ? 'My Study Notebook' : 'Mi Estudio y Libro Anotado')}
+                ? (lang === 'zh' ? `${activeUserName} 的修學筆記本` : lang === 'pt' ? `Caderno de ${activeUserName}` : lang === 'en' ? `${activeUserName}’s Study Notebook` : `Cuaderno de ${activeUserName}`)
+                : (lang === 'zh' ? '我的修學筆記本' : lang === 'pt' ? 'Meu Estudo e Livro Anotado' : lang === 'en' ? 'My Study Notebook' : 'Mi Estudio y Libro Anotado')}
             </h1>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)' }}>
-              {lang === 'en'
+              {lang === 'zh'
+                ? '私人專屬空間：僅您本人可見所有畫線、眉批與收藏書籤。'
+                : lang === 'pt'
+                ? 'Espaço privado sob seu perfil: apenas você vê seus destaques, notas e marcadores.'
+                : lang === 'en'
                 ? 'Private to your profile: only you see your highlights, margin notes, and bookmarks.'
                 : 'Espacio privado bajo tu usuario: solo vos ves tus subrayados, notas al margen y marcadores.'}
             </p>

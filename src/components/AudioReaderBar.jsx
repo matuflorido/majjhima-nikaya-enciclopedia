@@ -13,13 +13,41 @@ const EDGE_VOICES_ES = [
 ];
 
 const EDGE_VOICES_EN = [
-  { id: 'en-US-AndrewNeural', label: 'Andrew · US English (EN · Free Neural)' },
-  { id: 'en-GB-RyanNeural', label: 'Ryan · British English (EN · Free Neural)' },
+  { id: 'en-US-GuyNeural', label: 'Guy · US English (EN · Free Neural)' },
   { id: 'en-US-AriaNeural', label: 'Aria · US English (EN · Free Neural)' },
+  { id: 'en-GB-RyanNeural', label: 'Ryan · British English (EN · Free Neural)' },
   { id: 'en-AU-WilliamNeural', label: 'William · Australian English (EN · Free Neural)' }
 ];
 
-const EDGE_VOICES = [...EDGE_VOICES_ES, ...EDGE_VOICES_EN];
+const EDGE_VOICES_PT = [
+  { id: 'pt-BR-AntonioNeural', label: 'Antônio · Brasil (PT · Neural grátis)' },
+  { id: 'pt-BR-FranciscaNeural', label: 'Francisca · Brasil (PT · Neural grátis)' },
+  { id: 'pt-PT-DuarteNeural', label: 'Duarte · Portugal (PT · Neural grátis)' },
+  { id: 'pt-PT-RaquelNeural', label: 'Raquel · Portugal (PT · Neural grátis)' }
+];
+
+const EDGE_VOICES_ZH = [
+  { id: 'zh-TW-HsiaoChenNeural', label: '曉臻 · 繁體中文 (ZH-TW · 免費神經語音)' },
+  { id: 'zh-TW-HsiaoYuNeural', label: '曉雨 · 繁體中文 (ZH-TW · 免費神經語音)' },
+  { id: 'zh-CN-YunxiNeural', label: '云希 · 中文男聲 (ZH · 免費神經語音)' },
+  { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 中文女聲 (ZH · 免費神經語音)' }
+];
+
+const EDGE_VOICES = [...EDGE_VOICES_ES, ...EDGE_VOICES_EN, ...EDGE_VOICES_PT, ...EDGE_VOICES_ZH];
+
+const DEFAULT_VOICE_BY_LANG = {
+  es: 'es-AR-TomasNeural',
+  en: 'en-US-GuyNeural',
+  pt: 'pt-BR-AntonioNeural',
+  zh: 'zh-TW-HsiaoChenNeural'
+};
+
+function resolveVoiceForLang(currentVoice, langCode) {
+  const prefix = langCode === 'zh' ? 'zh-' : langCode === 'pt' ? 'pt-' : langCode === 'en' ? 'en-' : 'es-';
+  const validIds = new Set(EDGE_VOICES.map((v) => v.id));
+  if (currentVoice && currentVoice.startsWith(prefix) && validIds.has(currentVoice)) return currentVoice;
+  return DEFAULT_VOICE_BY_LANG[langCode] || 'es-AR-TomasNeural';
+}
 
 const FALLBACK_ELEVEN_VOICES = [
   { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', category: 'premade' },
@@ -93,13 +121,10 @@ export default function AudioReaderBar({
   };
 
   useEffect(() => () => stopAll(), []);
-  useEffect(() => { stopAll(); setError(''); }, [title]);
+  useEffect(() => { stopAll(); setError(''); }, [title, speechLang]);
   useEffect(() => {
-    if (speechLang === 'en' && !edgeVoice.startsWith('en-')) {
-      setEdgeVoice('en-US-AndrewNeural');
-    } else if (speechLang === 'es' && !edgeVoice.startsWith('es-')) {
-      setEdgeVoice('es-AR-TomasNeural');
-    }
+    const resolved = resolveVoiceForLang(edgeVoice, speechLang);
+    if (resolved !== edgeVoice) setEdgeVoice(resolved);
   }, [speechLang]);
 
   useEffect(() => {
@@ -117,6 +142,8 @@ export default function AudioReaderBar({
     playingRef.current = true;
     setPlaying(true);
 
+    const effectiveVoice = resolveVoiceForLang(edgeVoice, speechLang);
+
     if (engine === 'macos') {
       if (!window.speechSynthesis) {
         setError('Síntesis de voz del sistema no disponible.');
@@ -126,12 +153,18 @@ export default function AudioReaderBar({
       window.speechSynthesis.cancel();
       const utt = new SpeechSynthesisUtterance(current.text);
       const voices = window.speechSynthesis.getVoices();
-      const targetPrefix = speechLang === 'en' ? 'en' : 'es';
-      const preferredRx = speechLang === 'en' ? /Daniel|Samantha|Alex|Karen|Arthur/i : /Paulina|Mónica|Monica|Jorge|Juan|Helena|Sabina/i;
-      const matchedVoice = voices.find((v) => v.lang?.startsWith(targetPrefix) && preferredRx.test(v.name))
-        || voices.find((v) => v.lang?.startsWith(targetPrefix));
+      const targetPrefix = speechLang === 'zh' ? 'zh' : speechLang === 'pt' ? 'pt' : speechLang === 'en' ? 'en' : 'es';
+      const preferredRx = speechLang === 'zh'
+        ? /Meijia|Sinji|Tingting|Mei-Jia|Yu-shu|Hsiao/i
+        : speechLang === 'pt'
+          ? /Luciana|Felipe|Joana|Antônio|Francisca|Maria/i
+          : speechLang === 'en'
+            ? /Daniel|Samantha|Alex|Karen|Arthur/i
+            : /Paulina|Mónica|Monica|Jorge|Juan|Helena|Sabina/i;
+      const matchedVoice = voices.find((v) => v.lang?.toLowerCase().startsWith(targetPrefix) && preferredRx.test(v.name))
+        || voices.find((v) => v.lang?.toLowerCase().startsWith(targetPrefix));
       if (matchedVoice) utt.voice = matchedVoice;
-      utt.lang = speechLang === 'en' ? 'en-US' : 'es-ES';
+      utt.lang = speechLang === 'zh' ? 'zh-TW' : speechLang === 'pt' ? 'pt-BR' : speechLang === 'en' ? 'en-US' : 'es-ES';
       utt.rate = rate;
       utt.onend = () => {
         if (playingRef.current && idxRef.current === index) speakAt(index + 1);
@@ -151,7 +184,7 @@ export default function AudioReaderBar({
     const res = await window.theravadaAPI.synthesizeSpeech({
       text: current.text,
       engine,
-      voice: edgeVoice,
+      voice: effectiveVoice,
       elevenApiKey: elevenKey,
       elevenVoiceId: elevenVoice
     });
@@ -187,7 +220,7 @@ export default function AudioReaderBar({
         window.theravadaAPI.synthesizeSpeech({
           text: items[index + 1].text,
           engine: 'edge',
-          voice: edgeVoice
+          voice: effectiveVoice
         }).catch(() => {});
       }
     } catch (e) {
@@ -304,9 +337,9 @@ export default function AudioReaderBar({
 
           {engine === 'edge' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <span>Narrador en español:</span>
+              <span>Narrador ({speechLang.toUpperCase()}):</span>
               <select
-                value={edgeVoice}
+                value={resolveVoiceForLang(edgeVoice, speechLang)}
                 onChange={(e) => { stopAll(); setEdgeVoice(e.target.value); }}
                 style={{ padding: '5px 9px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-elev)', color: 'var(--ink)', fontSize: 12.5 }}
               >
@@ -322,7 +355,7 @@ export default function AudioReaderBar({
 
           {engine === 'macos' && (
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              Usa la voz en español instalada en tu sistema operativo (macOS / Windows) — funciona 100% sin conexión.
+              Usa la voz instalada en tu sistema operativo (macOS / Windows) en el idioma activo (EN / ES / PT / 中文) — funciona 100% sin conexión.
             </div>
           )}
 

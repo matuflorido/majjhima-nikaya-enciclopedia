@@ -125,21 +125,57 @@ export const CHAPTER_ILLUSTRATIONS = {
   18: SUTTA_ILLUSTRATIONS[86]
 };
 
-export default function IllustrationsView({ onOpenSutta, onOpenChapter }) {
+const GALLERY_COPY = {
+  en: {
+    kicker: 'Sepia Ink & Watercolor Collection · Original Artworks',
+    title: 'Illustrated Gallery of the Majjhima Nikāya',
+    sub: 'Canonical similes and scenes painted specifically for this encyclopedia. Click any artwork to enlarge or open its discourse and chapter.',
+    zoom: 'Enlarge',
+    read: 'Read MN',
+    chapter: 'Chapter'
+  },
+  es: {
+    kicker: 'Colección Pintada en Tinta Sepia y Acuarela · Obras Originales',
+    title: 'Galería Ilustrada del Majjhima Nikāya',
+    sub: 'Símiles y escenas canónicas pintadas especialmente para esta enciclopedia. Hacé clic en cualquier obra para ampliarla o abrí directamente el discurso y capítulo asociados.',
+    zoom: 'Ampliar',
+    read: 'Leer MN',
+    chapter: 'Ver Capítulo'
+  },
+  pt: {
+    kicker: 'Coleção Pintada em Tinta Sépia e Aquarela · Obras Originais',
+    title: 'Galeria Ilustrada do Majjhima Nikāya',
+    sub: 'Símiles e cenas canônicas pintadas especialmente para esta enciclopédia. Clique em qualquer obra para ampliar ou abra diretamente o discurso e capítulo.',
+    zoom: 'Ampliar',
+    read: 'Ler MN',
+    chapter: 'Ver Capítulo'
+  },
+  zh: {
+    kicker: '手繪水彩與墨韻典藏 · 原創插畫集',
+    title: '《中部經典》大譬喻插畫館',
+    sub: '專為本百科繪製的經典譬喻與佛陀說法場景。點擊畫作可放大欣賞，或直接開啟對應經典與主題章節。',
+    zoom: '放大',
+    read: '閱讀 MN',
+    chapter: '查看第'
+  }
+};
+
+export default function IllustrationsView({ lang = 'en', onOpenSutta, onOpenChapter }) {
   const [lightbox, setLightbox] = useState(null);
   const items = Object.values(SUTTA_ILLUSTRATIONS);
+  const c = GALLERY_COPY[lang] || GALLERY_COPY.en;
 
   return (
     <div className="content-scroll">
       <div style={{ maxWidth: 1120, margin: '0 auto' }}>
         <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.2, textTransform: 'uppercase', color: 'var(--gold)' }}>
-          Colección Pintada en Tinta Sepia y Acuarela · {items.length} Obras Originales
+          {c.kicker} ({items.length})
         </div>
         <h1 style={{ fontFamily: 'var(--font-serif)', fontSize: 28, margin: '4px 0 6px' }}>
-          Galería Ilustrada del Majjhima Nikāya
+          {c.title}
         </h1>
         <p style={{ color: 'var(--ink-muted)', fontSize: 14, marginBottom: 22 }}>
-          Símiles y escenas canónicas pintadas especialmente para esta enciclopedia. Hacé clic en cualquier obra para ampliarla o abrí directamente el discurso y capítulo asociados.
+          {c.sub}
         </p>
 
         <div className="grid-2" style={{ gap: 18 }}>
@@ -153,13 +189,13 @@ export default function IllustrationsView({ onOpenSutta, onOpenChapter }) {
                   padding: '3px 8px', borderRadius: 6, fontSize: 11,
                   display: 'inline-flex', alignItems: 'center', gap: 4
                 }}>
-                  <Maximize2 size={11} /> Ampliar
+                  <Maximize2 size={11} /> {c.zoom}
                 </span>
               </div>
               <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', flex: 1 }}>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
                   <span className="badge-mn">MN {item.mn}</span>
-                  <span className="badge-gold">Cap. {item.chapter}</span>
+                  <span className="badge-gold">#{item.chapter}</span>
                   <span style={{ fontSize: 11.5, color: 'var(--ink-subtle)' }}>{item.theme}</span>
                 </div>
                 <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: 18.5, margin: '2px 0 8px' }}>
@@ -170,10 +206,10 @@ export default function IllustrationsView({ onOpenSutta, onOpenChapter }) {
                 </p>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button className="btn btn-primary" onClick={() => onOpenSutta(item.mn)}>
-                    <BookOpen size={13} /> Leer MN {item.mn}
+                    <BookOpen size={13} /> {c.read} {item.mn}
                   </button>
                   <button className="btn" onClick={() => onOpenChapter(item.chapter)}>
-                    <Layers size={13} /> Ver Capítulo {item.chapter}
+                    <Layers size={13} /> {c.chapter} {item.chapter}{lang === 'zh' ? '章' : ''}
                   </button>
                 </div>
               </div>

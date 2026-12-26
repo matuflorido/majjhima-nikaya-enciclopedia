@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -877,6 +877,20 @@ ipcMain.handle('updater:applyContentUpdate', async (_, { manifestUrl, manifest }
 });
 
 app.whenReady().then(() => {
+  // Ensure YouTube embeds inside Electron file:// send a valid Referer so YouTube never blocks playback with Error 153
+  try {
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+      { urls: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*', '*://*.googlevideo.com/*'] },
+      (details, callback) => {
+        const headers = { ...details.requestHeaders };
+        if (!headers.Referer || headers.Referer.startsWith('file://')) {
+          headers.Referer = 'https://majjhima-enciclopedia.web.app/';
+        }
+        callback({ requestHeaders: headers });
+      }
+    );
+  } catch (_) {}
+
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

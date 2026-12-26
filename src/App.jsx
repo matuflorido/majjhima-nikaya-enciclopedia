@@ -3,7 +3,7 @@ import {
   Home, Search, Layers, BookOpen, MapPin, Image as ImageIcon, BookA,
   Moon, Sun, Sparkles, ArrowRight, Filter, Compass, Volume2,
   ChevronDown, ChevronRight, MessageSquareText, X, HelpCircle, Bookmark,
-  Highlighter, StickyNote, Info
+  Highlighter, StickyNote, Info, Play
 } from 'lucide-react';
 
 import bundledSuttas from './data/suttas.json';
@@ -38,6 +38,7 @@ import SplashScreen from './components/SplashScreen';
 import UpdateModal from './components/UpdateModal';
 import WhatsNewModal from './components/WhatsNewModal';
 import UserOnboardingModal from './components/UserOnboardingModal';
+import MediaLectureModal from './components/MediaLectureModal';
 import StudyCloudView from './components/StudyCloudView';
 import InfoGuideView from './components/InfoGuideView';
 import HomeHubView from './components/HomeHubView';
@@ -171,6 +172,10 @@ export default function App() {
   const [enSuttasMap, setEnSuttasMap] = useState(null);
   const [enLoading, setEnLoading] = useState(false);
 
+  // Ven. Bhikkhu Bodhi BAUS Chuang Yen Videos + Bodhi Monastery MP3s + Paragraph Timestamps
+  const [bodhiMedia, setBodhiMedia] = useState(null);
+  const [mediaSession, setMediaSession] = useState(null);
+
   // Navigation state
   const [activeChapterNum, setActiveChapterNum] = useState(1);
   const [activeSuttaNum, setActiveSuttaNum] = useState(9);
@@ -295,6 +300,14 @@ export default function App() {
     }
   };
 
+  // Load Bhikkhu Bodhi BAUS Chuang Yen YouTube videos + Bodhi Monastery MP3s + inline paragraph timestamps
+  useEffect(() => {
+    fetch('./data/bodhi_media.json')
+      .then((r) => r.json())
+      .then((d) => setBodhiMedia(d))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
@@ -303,6 +316,7 @@ export default function App() {
         setHighlightPopup(null);
         setUpdateModalOpen(false);
         setWhatsNewOpen(false);
+        setMediaSession(null);
       }
     };
     const onClearSel = () => {
@@ -1162,6 +1176,38 @@ export default function App() {
     setSelectionBar(null);
     setPopup(null);
     setHighlightPopup({ hl, ...pos });
+  };
+
+  // Inline YouTube timestamp icon placed directly on paragraphs where Ven. Bhikkhu Bodhi comments on that passage!
+  const renderInlineVideoCue = (mn, label) => {
+    const sMedia = bodhiMedia?.suttas?.[String(mn)];
+    const anc = sMedia?.anchors?.[String(label)];
+    if (!anc) return null;
+    const s = suttasById[mn];
+    return (
+      <button
+        type="button"
+        className="inline-yt-btn"
+        title={`Ven. Bhikkhu Bodhi comenta §${label} en ${anc.timeLabel} (${anc.videoTitle}) — Clic para ver pop-up`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setMediaSession({
+            mn,
+            suttaTitle: s ? `${s.pali} — ${s.es}` : `MN ${mn}`,
+            kind: 'video',
+            videoId: anc.videoId,
+            startSec: anc.startSec,
+            title: anc.videoTitle,
+            snippet: anc.snippet,
+            paraLabel: String(label),
+            media: sMedia
+          });
+        }}
+      >
+        <span className="inline-yt-icon">▶</span>
+        <span>{anc.timeLabel}</span>
+      </button>
+    );
   };
 
   const renderParaActions = (mn, blk, paraLang = 'es') => {
@@ -2140,6 +2186,7 @@ export default function App() {
                               >
                                 {renderParaActions(pas.mn, blkObj, 'en')}
                                 <span className="pnum">§{sec.sec}.</span>
+                                {showInlineNotes && renderInlineVideoCue(pas.mn, labelStr)}
                                 <RichParagraphText
                                   text={sec.en}
                                   mn={pas.mn}
@@ -2188,6 +2235,7 @@ export default function App() {
                             >
                               {renderParaActions(pas.mn, blk, 'es')}
                               <span className="pnum">§{blk.label}.</span>
+                              {showInlineNotes && renderInlineVideoCue(pas.mn, labelStr)}
                               <RichParagraphText
                                 text={blk.text}
                                 richText={blk.richText}
@@ -2412,6 +2460,30 @@ export default function App() {
                         <button className="btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => setAudioOpen(true)}>
                           <Volume2 size={12} /> Escuchar
                         </button>
+                        {(() => {
+                          const sMedia = bodhiMedia?.suttas?.[String(activeSutta.num)];
+                          const mCount = (sMedia?.videos?.length || 0) + (sMedia?.audios?.length || 0);
+                          if (!mCount) return null;
+                          return (
+                            <button
+                              className="btn btn-yt-accent"
+                              style={{ padding: '4px 10px', fontSize: 11.5 }}
+                              title="Ver charlas de Ven. Bhikkhu Bodhi (Chuang Yen Monastery / Bodhi Monastery)"
+                              onClick={() => setMediaSession({
+                                mn: activeSutta.num,
+                                suttaTitle: `${activeSutta.pali} — ${activeSutta.es}`,
+                                kind: sMedia.videos?.length ? 'video' : 'audio',
+                                videoId: sMedia.videos?.[0]?.videoId,
+                                audioUrl: sMedia.audios?.[0]?.url,
+                                startSec: 0,
+                                title: sMedia.videos?.[0]?.title || sMedia.audios?.[0]?.title || '',
+                                media: sMedia
+                              })}
+                            >
+                              <Play size={12} /> Bhikkhu Bodhi ({mCount})
+                            </button>
+                          );
+                        })()}
                         <button
                           className="btn btn-primary"
                           style={{ padding: '4px 10px', fontSize: 11.5 }}
@@ -2510,6 +2582,7 @@ export default function App() {
                       >
                         {renderParaActions(activeSutta.num, blk, 'es')}
                         <span className="pnum">{blk.label}.</span>
+                        {showInlineNotes && renderInlineVideoCue(activeSutta.num, labelStr)}
                         <RichParagraphText
                           text={blk.text}
                           richText={blk.richText}
@@ -2571,6 +2644,7 @@ export default function App() {
                             >
                               {renderParaActions(activeSutta.num, blkObj, 'en')}
                               <span className="pnum">{sec.sec}.</span>
+                              {showInlineNotes && renderInlineVideoCue(activeSutta.num, labelStr)}
                               <RichParagraphText
                                 text={sec.en}
                                 mn={activeSutta.num}
@@ -2649,7 +2723,10 @@ export default function App() {
                                     className="parallel-col"
                                     onMouseUp={() => esBlk && handleParaMouseUp(activeSutta.num, esBlk, 'es')}
                                   >
-                                    <div className="parallel-col-head">ESPAÑOL · §{esBlk?.label || '—'}</div>
+                                    <div className="parallel-col-head">
+                                      ESPAÑOL · §{esBlk?.label || '—'}{' '}
+                                      {esBlk && showInlineNotes && renderInlineVideoCue(activeSutta.num, String(esBlk.label))}
+                                    </div>
                                     {esBlk ? (
                                       <RichParagraphText
                                         text={esBlk.text}
@@ -2768,12 +2845,14 @@ export default function App() {
               chapters={chaptersData}
               paraChapters={paraChaptersData}
               placesById={placesById}
+              bodhiMedia={bodhiMedia}
               lang={lang}
               onClose={() => setInspectorSelection(null)}
               onOpenSutta={openSutta}
               onOpenChapter={openChapter}
               onOpenPlace={openPlace}
               onSearchTerm={triggerSearch}
+              onOpenMediaLecture={(sess) => setMediaSession(sess)}
             />
           )}
         </div>
@@ -2913,6 +2992,13 @@ export default function App() {
           setWhatsNewContentSummary(null);
           setWhatsNewOpen(true);
         }}
+      />
+
+      {/* ================= BHIKKHU BODHI VIDEO / AUDIO LECTURE POP-UP ================= */}
+      <MediaLectureModal
+        session={mediaSession}
+        lang={lang}
+        onClose={() => setMediaSession(null)}
       />
 
       {/* ================= FIRST-TIME PASSWORDLESS USER PROFILE ONBOARDING ================= */}

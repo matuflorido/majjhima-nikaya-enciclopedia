@@ -2226,3 +2226,114 @@ mark {
   justify-content: center;
   flex-shrink: 0;
 }
+
+/* ==================== BHIKKHU BODHI VIDEO / AUDIO LECTURES & INLINE YOUTUBE ICON ==================== */
+.inline-yt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: middle;
+  margin: 0 7px 0 0;
+  padding: 1px 6px 1px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(204, 41, 41, 0.35);
+  background: rgba(204, 41, 41, 0.09);
+  color: #B91C1C;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1.4;
+  user-select: none;
+  transition: transform 0.12s, background 0.12s, color 0.12s;
+}
+
+.inline-yt-btn:hover {
+  background: #CC2929;
+  color: #FFF;
+  border-color: #CC2929;
+  transform: scale(1.06);
+}
+
+.inline-yt-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+  background: #CC2929;
+  color: #FFF;
+  font-size: 7px;
+  line-height: 1;
+}
+
+.inline-yt-btn:hover .inline-yt-icon {
+  background: #FFF;
+  color: #CC2929;
+}
+
+[data-theme="dark"] .inline-yt-btn {
+  background: rgba(220, 60, 60, 0.18);
+  color: #FCA5A5;
+  border-color: rgba(248, 113, 113, 0.38);
+}
+
+.yt-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #CC2929;
+  color: #FFF;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.media-lecture-modal {
+  width: 760px;
+  max-width: calc(100vw - 32px);
+  border-top: none;
+}
+
+.media-yt-frame-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0D1110;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+}
+
+.media-yt-frame-wrap iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.active-media-row {
+  border-color: #CC2929 !important;
+  background: rgba(204, 41, 41, 0.08) !important;
+  font-weight: 700;
+}
+
+.btn-yt-accent {
+  border-color: rgba(204, 41, 41, 0.45) !important;
+  color: #B91C1C !important;
+  background: rgba(204, 41, 41, 0.07) !important;
+}
+
+.btn-yt-accent:hover {
+  background: #CC2929 !important;
+  color: #FFF !important;
+}
+
+[data-theme="dark"] .btn-yt-accent {
+  color: #FCA5A5 !important;
+  background: rgba(220, 60, 60, 0.15) !important;
+}

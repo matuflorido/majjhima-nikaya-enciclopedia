@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   X, BookOpen, Globe, ExternalLink, MapPin, Sparkles, Search,
-  Loader2, AlertCircle, Link2, Layers
+  Loader2, AlertCircle, Link2, Layers, Play, Headphones, Video
 } from 'lucide-react';
 import { findGlossaryMatchesInText, matchNotesForParagraph } from '../utils/searchEngine';
 
@@ -12,12 +12,14 @@ export default function PhraseInspector({
   chapters,
   paraChapters,
   placesById,
+  bodhiMedia,
   lang = 'es',
   onClose,
   onOpenSutta,
   onOpenChapter,
   onOpenPlace,
-  onSearchTerm
+  onSearchTerm,
+  onOpenMediaLecture
 }) {
   const [tab, setTab] = useState('notes'); // 'notes' | 'pali' | 'masters' | 'links'
   const [scData, setScData] = useState(null);
@@ -88,6 +90,9 @@ export default function PhraseInspector({
   const suttaNotes = notesBySutta[String(mn)] || [];
   const rankedNotes = matchNotesForParagraph(activeText, suttaNotes);
   const glossTerms = findGlossaryMatchesInText(selection.text, glossary);
+  const suttaMedia = bodhiMedia?.suttas?.[String(mn)] || null;
+  const mediaCount = (suttaMedia?.videos?.length || 0) + (suttaMedia?.audios?.length || 0);
+  const paraAnchor = suttaMedia?.anchors?.[String(selection.label)] || null;
 
   // Chapters containing this exact paragraph
   const relatedChapterIds = new Set();
@@ -149,23 +154,136 @@ export default function PhraseInspector({
         </div>
       </div>
 
-      {/* 4 Scholarly Tabs */}
+      {/* 5 Scholarly Tabs (Notes, Video/Audio Bhikkhu Bodhi, Pāli, Masters, Links) */}
       <div className="inspector-tabs">
         <button className={`inspector-tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>
-          {lang === 'en' ? `Notes (${suttaNotes.length})` : `Notas BB/MA (${suttaNotes.length})`}
+          {lang === 'en' ? `Notes (${suttaNotes.length})` : `Notas (${suttaNotes.length})`}
+        </button>
+        <button className={`inspector-tab ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>
+          <span style={{ color: '#CC2929', marginRight: 3 }}>▶</span>
+          {lang === 'en' ? `Talks (${mediaCount})` : `Charlas (${mediaCount})`}
         </button>
         <button className={`inspector-tab ${tab === 'pali' ? 'active' : ''}`} onClick={() => setTab('pali')}>
-          Pāli · Sujato
+          Pāli
         </button>
         <button className={`inspector-tab ${tab === 'masters' ? 'active' : ''}`} onClick={() => setTab('masters')}>
-          {lang === 'en' ? 'Translate / Masters' : 'Traducir · Maestros'}
+          {lang === 'en' ? 'Masters' : 'Maestros'}
         </button>
         <button className={`inspector-tab ${tab === 'links' ? 'active' : ''}`} onClick={() => setTab('links')}>
-          {lang === 'en' ? 'Topics / Map' : 'Temas / Mapa'}
+          {lang === 'en' ? 'Map' : 'Mapa'}
         </button>
       </div>
 
       <div className="inspector-body">
+        {/* TAB MEDIA: Ven. Bhikkhu Bodhi Videos (BAUS Chuang Yen) + MP3 Audios (Bodhi Monastery) */}
+        {tab === 'media' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {paraAnchor && (
+              <div className="card" style={{ borderLeft: '4px solid #CC2929', background: 'var(--bg-tint)', padding: '11px 13px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+                  <span className="yt-badge-pill">▶ Comentario exacto de §{selection.label}</span>
+                  <span className="badge-gold" style={{ fontSize: 10 }}>{paraAnchor.timeLabel}</span>
+                </div>
+                <div style={{ fontSize: 12.4, fontWeight: 700, marginBottom: 4 }}>{paraAnchor.videoTitle}</div>
+                {paraAnchor.snippet && (
+                  <div style={{ fontSize: 11.8, color: 'var(--ink-muted)', fontStyle: 'italic', marginBottom: 8 }}>
+                    «{paraAnchor.snippet}…»
+                  </div>
+                )}
+                <button
+                  className="btn btn-primary"
+                  style={{ width: '100%', justifyContent: 'center', fontSize: 12 }}
+                  onClick={() => onOpenMediaLecture?.({
+                    mn,
+                    suttaTitle: `${sutta.pali} — ${sutta.es}`,
+                    kind: 'video',
+                    videoId: paraAnchor.videoId,
+                    startSec: paraAnchor.startSec,
+                    title: paraAnchor.videoTitle,
+                    snippet: paraAnchor.snippet,
+                    paraLabel: String(selection.label),
+                    media: suttaMedia
+                  })}
+                >
+                  <Play size={13} /> Ver video desde {paraAnchor.timeLabel}
+                </button>
+              </div>
+            )}
+
+            {suttaMedia?.videos?.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: '#CC2929', marginBottom: 7 }}>
+                  <Video size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
+                  Videos de Ven. Bhikkhu Bodhi · Chuang Yen Monastery ({suttaMedia.videos.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {suttaMedia.videos.map((v, i) => (
+                    <button
+                      key={v.videoId}
+                      className="home-mini-link"
+                      onClick={() => onOpenMediaLecture?.({
+                        mn,
+                        suttaTitle: `${sutta.pali} — ${sutta.es}`,
+                        kind: 'video',
+                        videoId: v.videoId,
+                        startSec: 0,
+                        title: v.title,
+                        media: suttaMedia
+                      })}
+                    >
+                      <Play size={13} color="#CC2929" style={{ flexShrink: 0 }} />
+                      <span style={{ flex: 1, textAlign: 'left', fontSize: 12.2, lineHeight: 1.35 }}>{i + 1}. {v.title}</span>
+                      {v.duration && <span className="badge-gold" style={{ fontSize: 10 }}>{v.duration}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {suttaMedia?.audios?.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--accent)', marginBottom: 7 }}>
+                  <Headphones size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
+                  Audios MP3 · Bodhi Monastery ({suttaMedia.audios.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {suttaMedia.audios.map((a) => (
+                    <button
+                      key={a.url}
+                      className="home-mini-link"
+                      onClick={() => onOpenMediaLecture?.({
+                        mn,
+                        suttaTitle: `${sutta.pali} — ${sutta.es}`,
+                        kind: 'audio',
+                        audioUrl: a.url,
+                        title: a.title,
+                        media: suttaMedia
+                      })}
+                    >
+                      <Headphones size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
+                      <span style={{ flex: 1, textAlign: 'left', fontSize: 12.2, lineHeight: 1.35 }}>{a.title}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {mediaCount === 0 && (
+              <div className="card-soft" style={{ fontSize: 12.8, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
+                Todavía no hay una grabación catalogada directamente para <strong>MN {mn}</strong> en el índice de BAUS / Bodhi Monastery. Podés buscarlo directo en YouTube:
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    className="btn"
+                    style={{ width: '100%', justifyContent: 'center', fontSize: 12 }}
+                    onClick={() => openExt(`https://www.youtube.com/results?search_query=${encodeURIComponent(`Bhikkhu Bodhi MN ${mn} ${sutta.pali}`)}`)}
+                  >
+                    <ExternalLink size={12} /> Buscar MN {mn} de Bhikkhu Bodhi en YouTube
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {/* TAB 1: Offline verified Bhikkhu Bodhi / MA / MT Notes + Pali Glossary */}
         {tab === 'notes' && (
           <div>

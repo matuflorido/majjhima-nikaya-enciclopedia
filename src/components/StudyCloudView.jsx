@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import {
   Bookmark, StickyNote, Cloud, CloudOff, LogIn, LogOut, UserPlus,
   Trash2, Edit3, Save, X, Send, CheckCircle2, AlertCircle, BookOpen,
-  Layers, Search, Sparkles, Highlighter, Download
+  Layers, Search, Sparkles, Highlighter, Download, User
 } from 'lucide-react';
 import {
   signInEmail,
-  registerEmail,
+  upgradeAccountWithEmail,
   resetPassword,
   logoutUser,
   submitFeedbackCloud,
@@ -16,6 +16,7 @@ import { HIGHLIGHT_COLORS } from './BookAnnotations';
 
 export default function StudyCloudView({
   user,
+  activeUserName = '',
   highlights = [],
   favorites,
   personalNotes,
@@ -29,7 +30,9 @@ export default function StudyCloudView({
   onUpdatePersonalNote,
   onDeletePersonalNote,
   onUpdateHighlight,
-  onDeleteHighlight
+  onDeleteHighlight,
+  onRenameProfile,
+  onSwitchProfile
 }) {
   const [tab, setTab] = useState(highlights.length > 0 ? 'highlights' : 'favorites'); // 'highlights' | 'favorites' | 'notes' | 'account'
   const [filterQ, setFilterQ] = useState('');
@@ -46,11 +49,13 @@ export default function StudyCloudView({
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [noteSaving, setNoteSaving] = useState(false);
 
-  // Auth form state
-  const [authMode, setAuthMode] = useState('login');
+  // Auth & Profile rename form state
+  const [profileNameDraft, setProfileNameDraft] = useState(activeUserName || '');
+  const [profileSavedMsg, setProfileSavedMsg] = useState('');
+  const [authMode, setAuthMode] = useState('register'); // default to linking email to current passwordless profile
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [displayName, setDisplayName] = useState(activeUserName || '');
   const [authBusy, setAuthBusy] = useState(false);
   const [authMsg, setAuthMsg] = useState(null);
 
@@ -62,7 +67,8 @@ export default function StudyCloudView({
   const [fbBusy, setFbBusy] = useState(false);
   const [fbMsg, setFbMsg] = useState(null);
 
-  const isCloudSynced = Boolean(user && !user.isAnonymous);
+  const hasEmailAccount = Boolean(user && !user.isAnonymous);
+  const isCloudSynced = Boolean(user?.uid);
 
   const filteredHighlights = highlights.filter((h) => {
     if (colorFilter !== 'all' && (h.color || 'gold') !== colorFilter) return false;
@@ -175,11 +181,11 @@ export default function StudyCloudView({
     setAuthMsg(null);
     try {
       if (authMode === 'register') {
-        await registerEmail(email, password, displayName);
-        setAuthMsg({ type: 'ok', text: 'Cuenta creada y sincronización en la nube activada.' });
+        await upgradeAccountWithEmail(email, password, displayName || activeUserName);
+        setAuthMsg({ type: 'ok', text: 'Correo vinculado sin perder tus subrayados ni notas. Ahora podés abrir tu mismo espacio desde otra compu.' });
       } else {
         await signInEmail(email, password);
-        setAuthMsg({ type: 'ok', text: 'Sesión iniciada. Tus subrayados, marcadores y notas ya se sincronizan en Firebase.' });
+        setAuthMsg({ type: 'ok', text: 'Sesión iniciada. Tus subrayados, marcadores y notas ya se cargaron desde Firebase.' });
       }
       setPassword('');
     } catch (err) {
@@ -239,12 +245,14 @@ export default function StudyCloudView({
               {lang === 'en' ? 'Personal Study Book · Offline + Firebase Sync' : 'Tu Libro Propio · Subrayados, Marcadores y Notas'}
             </div>
             <h1 style={{ fontSize: 28, margin: '4px 0 4px' }}>
-              {lang === 'en' ? 'My Study Notebook' : 'Mi Estudio y Libro Anotado'}
+              {activeUserName
+                ? (lang === 'en' ? `${activeUserName}’s Study Notebook` : `Cuaderno de ${activeUserName}`)
+                : (lang === 'en' ? 'My Study Notebook' : 'Mi Estudio y Libro Anotado')}
             </h1>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)' }}>
               {lang === 'en'
-                ? 'Review everything you highlighted, bookmarked, or noted in the margins — and jump straight back to any passage.'
-                : 'Todo lo que subrayaste, marcaste o anotaste en los márgenes queda reunido acá para volver en un clic, como en tu propio ejemplar.'}
+                ? 'Private to your profile: only you see your highlights, margin notes, and bookmarks.'
+                : 'Espacio privado bajo tu usuario: solo vos ves tus subrayados, notas al margen y marcadores.'}
             </p>
           </div>
 
@@ -268,21 +276,19 @@ export default function StudyCloudView({
               {isCloudSynced ? <Cloud size={18} color="var(--accent)" /> : <CloudOff size={18} color="var(--ink-subtle)" />}
               <div>
                 <div style={{ fontSize: 12.5, fontWeight: 700, color: isCloudSynced ? 'var(--accent)' : 'var(--ink)' }}>
-                  {isCloudSynced ? (user.displayName || user.email) : (lang === 'en' ? 'Local Mode (Offline)' : 'Modo Local (Offline)')}
+                  {activeUserName || user?.displayName || user?.email || 'Estudiante'}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                  {isCloudSynced ? (lang === 'en' ? 'Synced to cloud' : 'Sincronizado en la nube') : (lang === 'en' ? 'Sign in to sync across devices' : 'Iniciá sesión para sincronizar')}
+                  {hasEmailAccount
+                    ? 'Sincronizado con email'
+                    : isCloudSynced
+                      ? 'Perfil privado activo (sin contraseña)'
+                      : 'Guardado local (offline)'}
                 </div>
               </div>
-              {isCloudSynced ? (
-                <button className="btn btn-ghost" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => logoutUser()}>
-                  <LogOut size={13} /> {lang === 'en' ? 'Sign out' : 'Salir'}
-                </button>
-              ) : (
-                <button className="btn btn-primary" style={{ padding: '5px 10px', fontSize: 11.5 }} onClick={() => setTab('account')}>
-                  <LogIn size={13} /> {lang === 'en' ? 'Connect' : 'Conectar'}
-                </button>
-              )}
+              <button className="btn btn-ghost" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => setTab('account')}>
+                <User size={13} /> Perfil
+              </button>
             </div>
           </div>
         </div>
@@ -611,80 +617,121 @@ export default function StudyCloudView({
         {/* TAB 3: ACCOUNT & FEEDBACK */}
         {tab === 'account' && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-            <div className="card">
-              <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--accent)', marginBottom: 8 }}>
-                Sincronización en la Nube (Firebase Auth)
-              </div>
-              {isCloudSynced ? (
-                <div>
-                  <p style={{ fontSize: 13.5, lineHeight: 1.6, margin: '0 0 12px' }}>
-                    Sesión activa como <strong>{user.displayName || 'Estudiante'}</strong> ({user.email}).
-                    Tus <strong>{highlights.length} subrayados</strong>, <strong>{favorites.length} marcadores</strong> y <strong>{personalNotes.length} notas personales</strong> se sincronizan automáticamente en Firestore y siguen disponibles sin internet.
-                  </p>
-                  <button className="btn" onClick={() => logoutUser()}>
-                    <LogOut size={14} /> Cerrar sesión
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* Passwordless User Profile Section */}
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--accent)', marginBottom: 8 }}>
+                  Tu Usuario Personal (Sin Contraseña)
+                </div>
+                <p style={{ fontSize: 12.6, color: 'var(--ink-muted)', margin: '0 0 8px', lineHeight: 1.5 }}>
+                  Tus <strong>{highlights.length} subrayados</strong>, <strong>{favorites.length} marcadores</strong> y <strong>{personalNotes.length} notas</strong> están guardados de forma privada solo para tu usuario (<strong>{activeUserName || 'Estudiante'}</strong>) y se recuerdan siempre al abrir el programa.
+                </p>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                  <input
+                    type="text"
+                    value={profileNameDraft}
+                    onChange={(e) => { setProfileNameDraft(e.target.value); setProfileSavedMsg(''); }}
+                    placeholder="Tu nombre o apodo…"
+                    maxLength={60}
+                    style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--ink)', fontSize: 13 }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ fontSize: 12 }}
+                    disabled={profileNameDraft.trim().length < 2}
+                    onClick={async () => {
+                      await onRenameProfile?.(profileNameDraft.trim());
+                      setProfileSavedMsg('Nombre actualizado.');
+                    }}
+                  >
+                    <Save size={13} /> Guardar
                   </button>
                 </div>
-              ) : (
-                <form onSubmit={handleAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button type="button" className={`btn ${authMode === 'login' ? 'btn-primary' : ''}`} style={{ flex: 1, justifyContent: 'center', fontSize: 12 }} onClick={() => { setAuthMode('login'); setAuthMsg(null); }}>
-                      <LogIn size={13} /> Iniciar sesión
-                    </button>
-                    <button type="button" className={`btn ${authMode === 'register' ? 'btn-primary' : ''}`} style={{ flex: 1, justifyContent: 'center', fontSize: 12 }} onClick={() => { setAuthMode('register'); setAuthMsg(null); }}>
-                      <UserPlus size={13} /> Crear cuenta gratis
+                {profileSavedMsg && (
+                  <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600, marginBottom: 4 }}>✓ {profileSavedMsg}</div>
+                )}
+                {onSwitchProfile && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: 11.5, padding: '4px 6px', color: 'var(--ink-muted)' }}
+                    onClick={() => {
+                      if (window.confirm('¿Querés cambiar de usuario en esta computadora? Tus notas quedan guardadas en tu perfil actual.')) {
+                        onSwitchProfile();
+                      }
+                    }}
+                  >
+                    <LogOut size={12} /> Cambiar de usuario en esta compu
+                  </button>
+                )}
+              </div>
+
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--gold)', marginBottom: 6 }}>
+                  Opcional: Respaldo entre dispositivos (Email)
+                </div>
+                {hasEmailAccount ? (
+                  <div>
+                    <p style={{ fontSize: 13, lineHeight: 1.55, margin: '0 0 10px' }}>
+                      Cuenta vinculada a <strong>{user.email}</strong>. Podés abrir tus mismas notas y subrayados en cualquier Mac o Windows.
+                    </p>
+                    <button className="btn" style={{ fontSize: 12 }} onClick={() => logoutUser()}>
+                      <LogOut size={13} /> Cerrar sesión de email
                     </button>
                   </div>
-
-                  {authMode === 'register' && (
-                    <input
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Tu nombre (opcional)"
-                      style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--ink)', fontSize: 13 }}
-                    />
-                  )}
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="tu@correo.com"
-                    style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--ink)', fontSize: 13 }}
-                  />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Contraseña (mínimo 6 caracteres)"
-                    style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--ink)', fontSize: 13 }}
-                  />
-
-                  {authMsg && (
-                    <div className="update-banner" style={{
-                      background: authMsg.type === 'error' ? 'rgba(180,50,40,0.1)' : 'var(--accent-light)',
-                      color: authMsg.type === 'error' ? '#a6342a' : 'var(--accent)'
-                    }}>
-                      {authMsg.type === 'error' ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
-                      <span>{authMsg.text}</span>
-                    </div>
-                  )}
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    {authMode === 'login' ? (
-                      <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 6px' }} onClick={handleResetPass}>
-                        Olvidé mi contraseña
+                ) : (
+                  <form onSubmit={handleAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    <p style={{ fontSize: 12, color: 'var(--ink-muted)', margin: 0, lineHeight: 1.48 }}>
+                      No hace falta contraseña para usar esta compu. Solo si querés abrir tus mismas marcas en <em>otra computadora</em>, vinculá un correo acá:
+                    </p>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" className={`btn ${authMode === 'register' ? 'btn-primary' : ''}`} style={{ flex: 1, justifyContent: 'center', fontSize: 11.5 }} onClick={() => { setAuthMode('register'); setAuthMsg(null); }}>
+                        <UserPlus size={12} /> Vincular mi correo
                       </button>
-                    ) : <span />}
-                    <button type="submit" className="btn btn-primary" disabled={authBusy}>
-                      {authBusy ? 'Conectando…' : authMode === 'register' ? 'Crear y sincronizar' : 'Entrar'}
-                    </button>
-                  </div>
-                </form>
-              )}
+                      <button type="button" className={`btn ${authMode === 'login' ? 'btn-primary' : ''}`} style={{ flex: 1, justifyContent: 'center', fontSize: 11.5 }} onClick={() => { setAuthMode('login'); setAuthMsg(null); }}>
+                        <LogIn size={12} /> Ya tengo correo
+                      </button>
+                    </div>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="tu@correo.com"
+                      style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--ink)', fontSize: 13 }}
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Contraseña (mínimo 6 caracteres)"
+                      style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--ink)', fontSize: 13 }}
+                    />
+                    {authMsg && (
+                      <div className="update-banner" style={{
+                        background: authMsg.type === 'error' ? 'rgba(180,50,40,0.1)' : 'var(--accent-light)',
+                        color: authMsg.type === 'error' ? '#a6342a' : 'var(--accent)'
+                      }}>
+                        {authMsg.type === 'error' ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
+                        <span>{authMsg.text}</span>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      {authMode === 'login' ? (
+                        <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 6px' }} onClick={handleResetPass}>
+                          Olvidé mi contraseña
+                        </button>
+                      ) : <span />}
+                      <button type="submit" className="btn btn-primary" style={{ fontSize: 12 }} disabled={authBusy}>
+                        {authBusy ? 'Conectando…' : authMode === 'register' ? 'Vincular sin perder notas' : 'Recuperar cuenta'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
             </div>
 
             <div className="card">

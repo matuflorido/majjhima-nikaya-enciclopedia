@@ -20,12 +20,12 @@
     "redirects": [
       {
         "source": "/mac",
-        "destination": "https://github.com/matuflorido/majjhima-nikaya-enciclopedia/releases/download/v2.6.0-beta.4/Majjhima-Nikaya-Enciclopedia-2.6.0-beta.4-mac-arm64.dmg",
+        "destination": "https://github.com/matuflorido/majjhima-nikaya-enciclopedia/releases/download/v2.6.0-beta.5/Majjhima-Nikaya-Enciclopedia-2.6.0-beta.5-mac-arm64.dmg",
         "type": 302
       },
       {
         "source": "/windows",
-        "destination": "https://github.com/matuflorido/majjhima-nikaya-enciclopedia/releases/download/v2.6.0-beta.4/Majjhima-Nikaya-Enciclopedia-2.6.0-beta.4-win-x64.exe",
+        "destination": "https://github.com/matuflorido/majjhima-nikaya-enciclopedia/releases/download/v2.6.0-beta.5/Majjhima-Nikaya-Enciclopedia-2.6.0-beta.5-win-x64.exe",
         "type": 302
       }
     ],

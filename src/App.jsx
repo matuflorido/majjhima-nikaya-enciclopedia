@@ -37,11 +37,15 @@ import {
 import SplashScreen from './components/SplashScreen';
 import UpdateModal from './components/UpdateModal';
 import WhatsNewModal from './components/WhatsNewModal';
+import UserOnboardingModal from './components/UserOnboardingModal';
 import StudyCloudView from './components/StudyCloudView';
 import InfoGuideView from './components/InfoGuideView';
 import HomeHubView from './components/HomeHubView';
 import {
   subscribeAuth,
+  signInGuest,
+  updateUserDisplayName,
+  logoutUser,
   subscribeFavorites,
   saveFavoriteCloud,
   deleteFavoriteCloud,
@@ -202,8 +206,13 @@ export default function App() {
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [whatsNewContentSummary, setWhatsNewContentSummary] = useState(null);
 
-  // Firebase Auth + Personal Study (Highlights, Favorites & Notes — Cloud Sync + Local Offline Fallback)
+  // Firebase Auth + Passwordless Persistent User Profile + Personal Study (Isolated per User!)
   const [firebaseUser, setFirebaseUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [userProfile, setUserProfile] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('mn_user_profile_v1') || 'null'); } catch { return null; }
+  });
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [highlights, setHighlights] = useState(() => {
     try { return JSON.parse(localStorage.getItem('mn_local_highlights') || '[]'); } catch { return []; }
   });
@@ -217,7 +226,7 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem('mn_recent_history') || '[]'); } catch { return []; }
   });
   const [updaterInfo, setUpdaterInfo] = useState({
-    appVersion: '2.6.0-beta.4',
+    appVersion: '2.6.0-beta.5',
     contentVersion: '2026.12.25.2',
     contentSource: 'bundled',
     customManifestUrl: ''
@@ -308,18 +317,134 @@ export default function App() {
     };
   }, []);
 
-  // Subscribe to Firebase Auth state
+  // Subscribe to Firebase Auth state & auto-restore passwordless profile session
   useEffect(() => {
     let unsub = () => {};
     try {
-      unsub = subscribeAuth((u) => setFirebaseUser(u));
-    } catch (_) {}
+      unsub = subscribeAuth((u) => {
+        setFirebaseUser(u);
+        setAuthReady(true);
+        if (u && (u.displayName || u.email)) {
+          setUserProfile((prev) => {
+            const name = prev?.name || u.displayName || u.email.split('@')[0];
+            const next = { name, uid: u.uid, createdAt: prev?.createdAt || Date.now() };
+            try { localStorage.setItem('mn_user_profile_v1', JSON.stringify(next)); } catch (_) {}
+            return next;
+          });
+        }
+      });
+    } catch (_) {
+      setAuthReady(true);
+    }
     return () => unsub();
   }, []);
 
-  // Sync Highlights, Favorites & Personal Notes with Firestore when signed in (non-anonymous), or persist locally
+  // If user already chose a name on this computer, silently ensure their Firebase private UID session is active
   useEffect(() => {
-    if (!firebaseUser || firebaseUser.isAnonymous) {
+    if (!authReady) return;
+    if (userProfile?.name && !firebaseUser) {
+      signInGuest(userProfile.name).catch(() => {});
+    }
+  }, [authReady, userProfile?.name, firebaseUser]);
+
+  // Show passwordless "What's your name?" modal once after Splash if no profile exists yet
+  useEffect(() => {
+    if (showSplash || !authReady) return;
+    if (!userProfile?.name && !firebaseUser) {
+      setOnboardingOpen(true);
+    }
+  }, [showSplash, authReady, userProfile?.name, firebaseUser]);
+
+  const activeUserName = userProfile?.name || firebaseUser?.displayName || (firebaseUser?.email ? firebaseUser.email.split('@')[0] : '');
+
+  // Migrate any pre-existing local highlights/favorites/notes into the newly created private Firebase UID once
+  const migrateLocalDataToCloud = async (uid) => {
+    if (!uid) return;
+    const flagKey = `mn_migrated_uid_${uid}`;
+    try {
+      if (localStorage.getItem(flagKey)) return;
+      localStorage.setItem(flagKey, '1');
+      const localHls = JSON.parse(localStorage.getItem('mn_local_highlights') || '[]');
+      const localFavs = JSON.parse(localStorage.getItem('mn_local_favorites') || '[]');
+      const localNotes = JSON.parse(localStorage.getItem('mn_local_notes') || '[]');
+      for (const h of localHls) {
+        if (h?.mn && h?.quote) {
+          await addHighlightCloud(uid, {
+            mn: h.mn, label: h.label || '1', lang: h.lang || 'es',
+            suttaTitle: h.suttaTitle || `MN ${h.mn}`, quote: h.quote,
+            color: h.color || 'gold', note: h.note || null
+          }).catch(() => {});
+        }
+      }
+      for (const f of localFavs) {
+        if (f?.id && f?.kind) {
+          await saveFavoriteCloud(uid, f.id, f).catch(() => {});
+        }
+      }
+      for (const n of localNotes) {
+        if (n?.mn && n?.text) {
+          await addNoteCloud(uid, {
+            mn: n.mn, label: n.label || null,
+            suttaTitle: n.suttaTitle || `MN ${n.mn}`, text: n.text
+          }).catch(() => {});
+        }
+      }
+      localStorage.removeItem('mn_local_highlights');
+      localStorage.removeItem('mn_local_favorites');
+      localStorage.removeItem('mn_local_notes');
+    } catch (_) {}
+  };
+
+  const handleCreateUserProfile = async (displayName) => {
+    const clean = String(displayName || '').trim().slice(0, 60);
+    const nextProf = { name: clean, uid: null, createdAt: Date.now() };
+    setUserProfile(nextProf);
+    try { localStorage.setItem('mn_user_profile_v1', JSON.stringify(nextProf)); } catch (_) {}
+    setOnboardingOpen(false);
+    try {
+      const u = await signInGuest(clean);
+      if (u?.uid) {
+        const syncedProf = { name: clean, uid: u.uid, createdAt: nextProf.createdAt };
+        setUserProfile(syncedProf);
+        try { localStorage.setItem('mn_user_profile_v1', JSON.stringify(syncedProf)); } catch (_) {}
+        await migrateLocalDataToCloud(u.uid);
+      }
+    } catch (_) {
+      // Offline fallback: profile stays saved locally and will sync automatically when online
+    }
+  };
+
+  const handleRenameUserProfile = async (newName) => {
+    const clean = String(newName || '').trim().slice(0, 60);
+    if (clean.length < 2) return;
+    const nextProf = { ...(userProfile || {}), name: clean };
+    setUserProfile(nextProf);
+    try { localStorage.setItem('mn_user_profile_v1', JSON.stringify(nextProf)); } catch (_) {}
+    try {
+      await updateUserDisplayName(clean);
+    } catch (_) {}
+  };
+
+  const handleSwitchUserProfile = async () => {
+    try { await logoutUser(); } catch (_) {}
+    setUserProfile(null);
+    setHighlights([]);
+    setFavorites([]);
+    setPersonalNotes([]);
+    setRecentHistory([]);
+    try {
+      localStorage.removeItem('mn_user_profile_v1');
+      localStorage.removeItem('mn_local_highlights');
+      localStorage.removeItem('mn_local_favorites');
+      localStorage.removeItem('mn_local_notes');
+      localStorage.removeItem('mn_recent_history');
+    } catch (_) {}
+    setOnboardingOpen(true);
+  };
+
+  // Sync Highlights, Favorites & Personal Notes privately per UID (works for BOTH passwordless users & email accounts!)
+  useEffect(() => {
+    if (!firebaseUser?.uid) {
       try {
         setHighlights(JSON.parse(localStorage.getItem('mn_local_highlights') || '[]'));
         setFavorites(JSON.parse(localStorage.getItem('mn_local_favorites') || '[]'));
@@ -327,6 +452,7 @@ export default function App() {
       } catch (_) {}
       return;
     }
+    migrateLocalDataToCloud(firebaseUser.uid);
     const unsubHl = subscribeHighlightsCloud(firebaseUser.uid, (items) => setHighlights(items));
     const unsubFav = subscribeFavorites(firebaseUser.uid, (items) => setFavorites(items));
     const unsubNotes = subscribeNotesCloud(firebaseUser.uid, (items) => setPersonalNotes(items));
@@ -335,9 +461,9 @@ export default function App() {
       unsubFav?.();
       unsubNotes?.();
     };
-  }, [firebaseUser]);
+  }, [firebaseUser?.uid]);
 
-  const isCloudAccount = Boolean(firebaseUser && !firebaseUser.isAnonymous);
+  const isCloudAccount = Boolean(firebaseUser?.uid);
 
   const isFavorited = (favId) => favorites.some((f) => f.id === favId);
 
@@ -433,9 +559,9 @@ export default function App() {
     }
   };
 
-  // Show "What's New" pop-up automatically once right after Splash finishes whenever app version changed!
+  // Show "What's New" pop-up automatically once right after Splash finishes (wait if onboarding is open first!)
   useEffect(() => {
-    if (showSplash || !updaterInfo?.appVersion) return;
+    if (showSplash || onboardingOpen || !updaterInfo?.appVersion || !userProfile?.name) return;
     try {
       const lastSeen = localStorage.getItem('mn_last_seen_version');
       if (lastSeen !== updaterInfo.appVersion) {
@@ -446,7 +572,7 @@ export default function App() {
         return () => clearTimeout(timer);
       }
     } catch (_) {}
-  }, [showSplash, updaterInfo.appVersion]);
+  }, [showSplash, onboardingOpen, updaterInfo.appVersion, userProfile?.name]);
 
   const handleCloseWhatsNew = () => {
     setWhatsNewOpen(false);
@@ -1194,6 +1320,25 @@ export default function App() {
             <span className="nav-badge">i</span>
           </button>
         </nav>
+
+        {/* Active Reader Profile Badge (remembers your username always!) */}
+        <button
+          className="sidebar-user-card"
+          onClick={() => activeUserName ? setView('study') : setOnboardingOpen(true)}
+          title={activeUserName ? `Espacio privado de ${activeUserName} · Clic para ver Mi Estudio` : 'Elegí tu nombre de usuario'}
+        >
+          <span className="sidebar-user-avatar">
+            {activeUserName ? activeUserName.charAt(0).toUpperCase() : '?'}
+          </span>
+          <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
+            <div style={{ fontSize: 12.2, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {activeUserName || 'Elegir usuario'}
+            </div>
+            <div style={{ fontSize: 10.2, color: 'var(--ink-subtle)' }}>
+              {firebaseUser?.uid ? (firebaseUser.isAnonymous ? 'Espacio privado activo' : 'Sincronizado (email)') : 'Guardado local'}
+            </div>
+          </div>
+        </button>
 
         <div className="sidebar-footer">
           <button
@@ -2578,6 +2723,7 @@ export default function App() {
           {view === 'study' && (
             <StudyCloudView
               user={firebaseUser}
+              activeUserName={activeUserName}
               highlights={highlights}
               favorites={favorites}
               personalNotes={personalNotes}
@@ -2592,6 +2738,8 @@ export default function App() {
               onDeletePersonalNote={handleDeletePersonalNote}
               onUpdateHighlight={handleUpdateHighlight}
               onDeleteHighlight={handleDeleteHighlight}
+              onRenameProfile={handleRenameUserProfile}
+              onSwitchProfile={handleSwitchUserProfile}
             />
           )}
 
@@ -2764,6 +2912,20 @@ export default function App() {
         onOpenWhatsNew={() => {
           setWhatsNewContentSummary(null);
           setWhatsNewOpen(true);
+        }}
+      />
+
+      {/* ================= FIRST-TIME PASSWORDLESS USER PROFILE ONBOARDING ================= */}
+      <UserOnboardingModal
+        isOpen={onboardingOpen}
+        lang={lang}
+        onCreateProfile={handleCreateUserProfile}
+        onSignedInExisting={(u) => {
+          const name = u?.displayName || (u?.email ? u.email.split('@')[0] : 'Estudiante');
+          const prof = { name, uid: u?.uid || null, createdAt: Date.now() };
+          setUserProfile(prof);
+          try { localStorage.setItem('mn_user_profile_v1', JSON.stringify(prof)); } catch (_) {}
+          setOnboardingOpen(false);
         }}
       />
 

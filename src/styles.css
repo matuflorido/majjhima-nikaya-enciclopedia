@@ -2191,3 +2191,38 @@ mark {
 .active-filter-pill button:hover {
   background: rgba(0, 0, 0, 0.22);
 }
+
+/* Sidebar Persistent User Profile Pill */
+.sidebar-user-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 4px 10px 6px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.sidebar-user-card:hover {
+  border-color: var(--accent);
+  background: var(--bg-tint);
+}
+
+.sidebar-user-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #1C4E3C 0%, #2C6E56 100%);
+  border: 1.5px solid #D4A44E;
+  color: #FBF5E6;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}

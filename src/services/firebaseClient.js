@@ -7,6 +7,8 @@ import {
   updateProfile,
   sendPasswordResetEmail,
   signInAnonymously,
+  EmailAuthProvider,
+  linkWithCredential,
   signOut
 } from 'firebase/auth';
 import {
@@ -84,11 +86,52 @@ export async function registerEmail(email, password, displayName = '') {
   return cred.user;
 }
 
-export async function signInGuest() {
+export async function signInGuest(customName = 'Estudiante') {
   const { auth } = ensureFirebase();
-  const cred = await signInAnonymously(auth);
-  await touchProfile(cred.user, 'Estudiante invitado');
-  return cred.user;
+  const cleanName = String(customName || 'Estudiante').trim().slice(0, 120) || 'Estudiante';
+  let user = auth.currentUser;
+  if (!user) {
+    const cred = await signInAnonymously(auth);
+    user = cred.user;
+  }
+  try {
+    await updateProfile(user, { displayName: cleanName });
+  } catch (_) {}
+  await touchProfile(user, cleanName);
+  return user;
+}
+
+export async function updateUserDisplayName(newName) {
+  const { auth } = ensureFirebase();
+  const cleanName = String(newName || '').trim().slice(0, 120);
+  if (!cleanName) return null;
+  let user = auth.currentUser;
+  if (!user) {
+    const cred = await signInAnonymously(auth);
+    user = cred.user;
+  }
+  try {
+    await updateProfile(user, { displayName: cleanName });
+  } catch (_) {}
+  await touchProfile(user, cleanName);
+  return user;
+}
+
+// Upgrade an existing passwordless (anonymous) account to email+password WITHOUT losing highlights/notes/bookmarks!
+export async function upgradeAccountWithEmail(email, password, displayName = '') {
+  const { auth } = ensureFirebase();
+  const user = auth.currentUser;
+  const cleanName = String(displayName || user?.displayName || '').trim().slice(0, 120);
+  if (user && user.isAnonymous) {
+    const cred = EmailAuthProvider.credential(email.trim(), password);
+    const res = await linkWithCredential(user, cred);
+    if (cleanName) {
+      try { await updateProfile(res.user, { displayName: cleanName }); } catch (_) {}
+    }
+    await touchProfile(res.user, cleanName);
+    return res.user;
+  }
+  return registerEmail(email, password, cleanName);
 }
 
 export async function resetPassword(email) {

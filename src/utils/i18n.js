@@ -8,16 +8,32 @@ export const SUPPORTED_UI_LANGS = [
   { code: 'zh', short: '中文', label: '繁體中文' }
 ];
 
+export function detectSystemLocaleLang() {
+  try {
+    const candidates = [];
+    if (Array.isArray(navigator?.languages)) candidates.push(...navigator.languages);
+    if (navigator?.language) candidates.push(navigator.language);
+    const intlLocale = Intl?.DateTimeFormat?.().resolvedOptions?.().locale;
+    if (intlLocale) candidates.push(intlLocale);
+
+    for (const raw of candidates) {
+      const code = String(raw || '').toLowerCase();
+      if (code.startsWith('es')) return 'es';
+      if (code.startsWith('pt')) return 'pt';
+      if (code.startsWith('zh')) return 'zh';
+      if (code.startsWith('en')) return 'en';
+    }
+  } catch (_) {}
+  return 'en'; // English is the canonical base fallback for other locales
+}
+
 export function detectDefaultAppLang() {
   try {
+    const isManual = localStorage.getItem('mn_lang_manual') === '1';
     const saved = localStorage.getItem('mn_lang');
-    if (saved && ['en', 'es', 'pt', 'zh'].includes(saved)) return saved;
-    const nav = String(navigator?.language || 'en').toLowerCase();
-    if (nav.startsWith('es')) return 'es';
-    if (nav.startsWith('pt')) return 'pt';
-    if (nav.startsWith('zh')) return 'zh';
+    if (isManual && saved && ['en', 'es', 'pt', 'zh'].includes(saved)) return saved;
   } catch (_) {}
-  return 'en'; // English is the canonical base fallback
+  return detectSystemLocaleLang();
 }
 
 export const UI_TEXT = {

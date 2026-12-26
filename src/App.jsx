@@ -184,8 +184,11 @@ export default function App() {
   // Multilingual UI (Base: English 'en', plus 'es', 'pt', 'zh') + Sutta Reading Mode ('en' | 'es' | 'pt' | 'zh' | 'parallel')
   const [lang, setLang] = useState(() => detectDefaultAppLang());
   const [readingLang, setReadingLang] = useState(() => {
-    const saved = localStorage.getItem('mn_read_lang');
-    if (saved && ['en', 'es', 'pt', 'zh', 'parallel'].includes(saved)) return saved;
+    try {
+      const isManual = localStorage.getItem('mn_lang_manual') === '1';
+      const saved = localStorage.getItem('mn_read_lang');
+      if (isManual && saved && ['en', 'es', 'pt', 'zh', 'parallel'].includes(saved)) return saved;
+    } catch (_) {}
     return detectDefaultAppLang();
   });
   const [suttaTranslatorOpen, setSuttaTranslatorOpen] = useState(false);
@@ -426,6 +429,10 @@ export default function App() {
   };
 
   const switchAppLanguage = (nextLang) => {
+    try {
+      localStorage.setItem('mn_lang_manual', '1');
+      localStorage.setItem('mn_lang', nextLang);
+    } catch (_) {}
     setLang(nextLang);
     if (readingLang !== 'parallel') {
       setReadingLang(nextLang);
@@ -3677,6 +3684,7 @@ export default function App() {
       <UserOnboardingModal
         isOpen={onboardingOpen}
         lang={lang}
+        onChangeLang={switchAppLanguage}
         onCreateProfile={handleCreateUserProfile}
         onSignedInExisting={(u) => {
           const name = u?.displayName || (u?.email ? u.email.split('@')[0] : 'Estudiante');
@@ -3694,6 +3702,7 @@ export default function App() {
         appVersion={updaterInfo.appVersion}
         contentUpdateSummary={whatsNewContentSummary}
         lang={lang}
+        onChangeLang={switchAppLanguage}
         onQuickAction={(act) => {
           if (act?.type === 'view' && act.view) setView(act.view);
         }}

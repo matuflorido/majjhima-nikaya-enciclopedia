@@ -373,7 +373,7 @@ html, body, #root {
   margin: 0 -14px 6px -16px;
   border-radius: 9px;
   border-left: 3px solid transparent;
-  cursor: pointer;
+  cursor: text;
   transition: background 0.14s, border-color 0.14s;
 }
 
@@ -1327,7 +1327,7 @@ mark {
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
-  cursor: pointer;
+  cursor: default;
   transition: border-color 0.14s;
 }
 
@@ -1343,6 +1343,7 @@ mark {
   font-size: 13.5px;
   color: var(--accent);
   line-height: 1.55;
+  cursor: text;
 }
 
 .parallel-cols {
@@ -1356,6 +1357,7 @@ mark {
   font-family: var(--font-serif);
   line-height: 1.65;
   color: var(--ink);
+  cursor: text;
 }
 
 .parallel-col:first-child {

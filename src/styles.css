@@ -1757,6 +1757,62 @@ mark {
   white-space: nowrap;
 }
 
+.leaflet-eco-label {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  text-align: center;
+  pointer-events: none;
+}
+
+.leaflet-eco-label span {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 9.8px;
+  font-weight: 600;
+  letter-spacing: 0.7px;
+  color: rgba(42, 68, 48, 0.76);
+  text-shadow: 0 1px 3px rgba(255, 252, 245, 0.92);
+  white-space: nowrap;
+}
+
+.leaflet-eco-label.on-dark span {
+  color: rgba(244, 232, 200, 0.88);
+  text-shadow: 0 1px 3px rgba(10, 18, 12, 0.92);
+}
+
+.leaflet-monument-pin {
+  background: transparent !important;
+  border: none !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.leaflet-monument-pin span {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #FFF9EB;
+  border: 2px solid #B4791B;
+  color: #9A630E;
+  font-size: 12px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  transition: transform 0.14s, background 0.14s, color 0.14s;
+}
+
+.leaflet-monument-pin:hover span,
+.leaflet-monument-pin.active span {
+  background: #B4791B;
+  color: #FFFDF8;
+  border-color: #FFF;
+  transform: scale(1.2);
+}
+
 .leaflet-city-label {
   background: rgba(255, 252, 244, 0.92) !important;
   border: 1px solid rgba(139, 98, 22, 0.35) !important;

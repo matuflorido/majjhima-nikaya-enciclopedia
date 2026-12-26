@@ -1178,6 +1178,49 @@ export default function App() {
     setHighlightPopup({ hl, ...pos });
   };
 
+  // Clean & interactive renderer for Bhikkhu Sujato's scholarly notes (parses <i>/<em> & clickable <a> MN/SuttaCentral links — zero raw HTML!)
+  const renderSujatoNoteText = (rawStr) => {
+    if (!rawStr) return null;
+    const tokens = String(rawStr).split(/(<a\s[^>]*>[\s\S]*?<\/a>|<i(?:\s[^>]*)?>[\s\S]*?<\/i>|<em(?:\s[^>]*)?>[\s\S]*?<\/em>|<b(?:\s[^>]*)?>[\s\S]*?<\/b>|<strong(?:\s[^>]*)?>[\s\S]*?<\/strong>)/gi);
+    return tokens.map((tok, idx) => {
+      if (!tok) return null;
+      const aMatch = tok.match(/^<a\s+[^>]*href=['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/a>$/i);
+      if (aMatch) {
+        const href = aMatch[1];
+        const label = aMatch[2].replace(/<[^>]+>/g, '').trim();
+        const mnHit = href.match(/\/mn(\d{1,3})\b/i);
+        return (
+          <button
+            key={idx}
+            type="button"
+            className="sujato-note-link"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (mnHit) {
+                openSutta(parseInt(mnHit[1], 10));
+              } else if (window.theravadaAPI?.openExternal) {
+                window.theravadaAPI.openExternal(href);
+              } else {
+                window.open(href, '_blank', 'noopener,noreferrer');
+              }
+            }}
+          >
+            {label}
+          </button>
+        );
+      }
+      const iMatch = tok.match(/^<(?:i|em)(?:\s[^>]*)?>([\s\S]*?)<\/(?:i|em)>$/i);
+      if (iMatch) {
+        return <em key={idx}>{iMatch[1].replace(/<[^>]+>/g, '')}</em>;
+      }
+      const bMatch = tok.match(/^<(?:b|strong)(?:\s[^>]*)?>([\s\S]*?)<\/(?:b|strong)>$/i);
+      if (bMatch) {
+        return <strong key={idx}>{bMatch[1].replace(/<[^>]+>/g, '')}</strong>;
+      }
+      return <React.Fragment key={idx}>{tok.replace(/<[^>]+>/g, '')}</React.Fragment>;
+    });
+  };
+
   // Inline YouTube timestamp icon placed directly on paragraphs where Ven. Bhikkhu Bodhi comments on that passage!
   const renderInlineVideoCue = (mn, label) => {
     const sMedia = bodhiMedia?.suttas?.[String(mn)];
@@ -2657,7 +2700,7 @@ export default function App() {
                                 <div style={{ marginTop: 8, padding: '8px 11px', borderRadius: 8, background: 'var(--bg-amber)', borderLeft: '3px solid var(--gold)', fontSize: 12.2, fontFamily: 'var(--font-sans)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
                                   {secNotes.map((sn) => (
                                     <div key={sn.num} style={{ marginBottom: 4 }}>
-                                      <strong style={{ color: 'var(--gold)' }}>[Sujato n.{sn.num}]</strong> {sn.text}
+                                      <strong style={{ color: 'var(--gold)' }}>[Sujato n.{sn.num}]</strong> {renderSujatoNoteText(sn.text)}
                                     </div>
                                   ))}
                                 </div>

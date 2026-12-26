@@ -2337,3 +2337,23 @@ mark {
   color: #FCA5A5 !important;
   background: rgba(220, 60, 60, 0.15) !important;
 }
+
+.sujato-note-link {
+  display: inline;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.sujato-note-link:hover {
+  color: var(--gold);
+  text-decoration-style: solid;
+}

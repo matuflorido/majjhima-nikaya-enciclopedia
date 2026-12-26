@@ -83,6 +83,56 @@ const QUICK_TOPICS_EN = [
   'death'
 ];
 
+const CONCEPT_GROUPS_ES = [
+  {
+    group: 'Realidad y Sabiduría',
+    items: ['no yo', 'suññatā', 'impermanencia', 'origen dependiente', 'sufrimiento', 'cuatro verdades', 'nibbāna']
+  },
+  {
+    group: 'Mente y Experiencia',
+    items: ['esfera de los sentidos', 'cinco agregados', 'sensaciones', 'pensamientos', 'consciencia', 'anhelo y apego']
+  },
+  {
+    group: 'Meditación y Práctica',
+    items: ['meditación', 'atención plena', 'respiración', 'jhānas', 'obstáculos', 'benevolencia', 'ecuanimidad']
+  },
+  {
+    group: 'Ética, Camino y Vida',
+    items: ['kamma', 'virtud', 'óctuple sendero', 'balsa', 'miedo', 'muerte']
+  }
+];
+
+const CONCEPT_GROUPS_EN = [
+  {
+    group: 'Reality & Wisdom',
+    items: ['not-self', 'emptiness', 'impermanence', 'dependent origination', 'suffering', 'four noble truths', 'nibbana']
+  },
+  {
+    group: 'Mind & Experience',
+    items: ['six sense bases', 'five aggregates', 'feeling', 'thoughts', 'consciousness', 'craving']
+  },
+  {
+    group: 'Meditation & Practice',
+    items: ['meditation', 'mindfulness', 'breathing', 'jhana', 'hindrances', 'loving-kindness', 'equanimity']
+  },
+  {
+    group: 'Ethics, Path & Life',
+    items: ['kamma', 'ethics', 'eightfold path', 'raft', 'fear', 'death']
+  }
+];
+
+const AXIS_SHORT_LABELS_ES = {
+  1: 'Núcleo Doctrinal',
+  2: 'Meditación y Jhānas',
+  3: 'Vacuidad y Sentidos',
+  4: 'Psicología del Dhamma',
+  5: 'Entrenamiento Gradual',
+  6: 'Kamma y Ética',
+  7: 'Vida del Buda',
+  8: 'Debates Filosóficos',
+  9: 'Bosque, Saṅgha y Muerte'
+};
+
 const CHAPTER_GROUPS = [
   'Fundamentos de la Realidad',
   'Anatomía de la Experiencia',
@@ -130,6 +180,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMode, setSearchMode] = useState('paragraphs'); // 'paragraphs' | 'notes' | 'suttas'
   const [searchAxisFilter, setSearchAxisFilter] = useState(0);
+  const [axisInfoId, setAxisInfoId] = useState(null); // Which axis (i) explanation card is open
+  const [showConceptDrawer, setShowConceptDrawer] = useState(false); // Re-open concepts even during active search
 
   // Right Scholarly Inspector state
   const [inspectorSelection, setInspectorSelection] = useState(null);
@@ -1182,6 +1234,16 @@ export default function App() {
               }}
               placeholder={t(lang, 'searchPlaceholder')}
             />
+            {searchQuery && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                title={lang === 'en' ? 'Clear search' : 'Limpiar búsqueda'}
+                onClick={() => { setSearchQuery(''); setShowConceptDrawer(false); }}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1342,9 +1404,19 @@ export default function App() {
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Ej: no yo, vacuidad, impermanencia, origen dependiente, muerte, karma, miedo…"
+                        placeholder={lang === 'en' ? 'e.g. not-self, emptiness, impermanence, dependent origination, fear…' : 'Ej: no yo, vacuidad, impermanencia, origen dependiente, muerte, karma, miedo…'}
                         autoFocus
                       />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          className="search-clear-btn"
+                          title={lang === 'en' ? 'Clear search & show all concepts' : 'Borrar búsqueda y volver a los conceptos'}
+                          onClick={() => { setSearchQuery(''); setShowConceptDrawer(false); }}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
                     </div>
                     <button className={`btn ${searchMode === 'paragraphs' ? 'btn-primary' : ''}`} onClick={() => setSearchMode('paragraphs')}>
                       Párrafos ({searchResults.totalMatches})
@@ -1353,32 +1425,190 @@ export default function App() {
                       Comentarios BB/MA ({noteSearchResults.length})
                     </button>
                     <button className={`btn ${searchMode === 'suttas' ? 'btn-primary' : ''}`} onClick={() => setSearchMode('suttas')}>
-                      Suttas ({suttaSearchResults.length})
+                      Suttas ({searchQuery.trim() ? suttaSearchResults.length : (searchAxisFilter ? (axesById[searchAxisFilter]?.suttas?.length || 0) : 0)})
                     </button>
                   </div>
 
+                  {/* Axes Filter Row — FULL names + (i) info button on EVERY axis! */}
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 11, alignItems: 'center' }}>
                     <span style={{ fontSize: 11.5, color: 'var(--ink-subtle)', marginRight: 2 }}>
                       <Filter size={12} style={{ verticalAlign: -2 }} /> Filtrar por Eje:
                     </span>
-                    <button className={`chip ${searchAxisFilter === 0 ? 'active' : ''}`} onClick={() => setSearchAxisFilter(0)}>Todos</button>
-                    {axesData.map((ax) => (
-                      <button
-                        key={ax.id}
-                        className={`chip ${searchAxisFilter === ax.id ? 'active' : ''}`}
-                        onClick={() => setSearchAxisFilter(ax.id)}
-                      >
-                        {ax.id}. {ax.title.split(':')[0].split(',')[0].slice(0, 20)}
-                      </button>
-                    ))}
+                    <button
+                      className={`chip ${searchAxisFilter === 0 ? 'active' : ''}`}
+                      onClick={() => { setSearchAxisFilter(0); setAxisInfoId(null); }}
+                    >
+                      Todos (152)
+                    </button>
+                    {axesData.map((ax) => {
+                      const isActive = searchAxisFilter === ax.id;
+                      const isInfoOpen = axisInfoId === ax.id;
+                      const shortLbl = lang === 'en'
+                        ? (AXES_EN[ax.id] || ax.title.split(':')[0])
+                        : (AXIS_SHORT_LABELS_ES[ax.id] || ax.title.split(':')[0]);
+                      return (
+                        <div key={ax.id} className={`axis-chip-wrap ${isActive ? 'active' : ''}`}>
+                          <button
+                            type="button"
+                            className="axis-chip-main"
+                            onClick={() => setSearchAxisFilter(isActive ? 0 : ax.id)}
+                            title={ax.title}
+                          >
+                            {ax.id}. {shortLbl}
+                          </button>
+                          <button
+                            type="button"
+                            className={`axis-info-btn ${isInfoOpen ? 'open' : ''}`}
+                            title={`¿Para qué sirve el Eje ${ax.id}? Ver descripción y suttas`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAxisInfoId(isInfoOpen ? null : ax.id);
+                            }}
+                          >
+                            i
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
 
+                  {/* Axis (i) Explanation Drawer — clearly explains purpose & scope of the selected/inspected axis */}
+                  {(() => {
+                    const shownAxis = axisInfoId ? axesById[axisInfoId] : null;
+                    if (!shownAxis) return null;
+                    return (
+                      <div className="axis-info-card">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', marginBottom: 4 }}>
+                              <span className="badge-mn">Eje {shownAxis.id} · {shownAxis.suttas.length} suttas</span>
+                              <strong style={{ fontSize: 13.8, color: 'var(--ink)' }}>{shownAxis.title}</strong>
+                            </div>
+                            <p style={{ margin: '0 0 6px', fontSize: 12.8, color: 'var(--ink-muted)', lineHeight: 1.54 }}>
+                              {shownAxis.desc}
+                            </p>
+                            {shownAxis.cross && (
+                              <div style={{ fontSize: 11.5, color: 'var(--accent)' }}>
+                                <strong>Suttas relacionados en otros ejes:</strong> {shownAxis.cross}
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className={`btn ${searchAxisFilter === shownAxis.id ? '' : 'btn-primary'}`}
+                              style={{ padding: '4px 9px', fontSize: 11.5 }}
+                              onClick={() => setSearchAxisFilter(searchAxisFilter === shownAxis.id ? 0 : shownAxis.id)}
+                            >
+                              {searchAxisFilter === shownAxis.id ? 'Quitar filtro' : `Filtrar por Eje ${shownAxis.id}`}
+                            </button>
+                            <button type="button" className="btn btn-ghost" style={{ padding: 4 }} onClick={() => setAxisInfoId(null)}>
+                              <X size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Active Filters Summary Bar + One-Click Concepts Drawer Toggle */}
+                  {(searchQuery.trim() || searchAxisFilter !== 0) && (
+                    <div className="active-filters-strip">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-subtle)' }}>Filtros activos:</span>
+                        {searchQuery.trim() && (
+                          <span className="active-filter-pill">
+                            Concepto: <strong>«{searchQuery.trim()}»</strong>
+                            <button type="button" onClick={() => { setSearchQuery(''); setShowConceptDrawer(false); }} title="Quitar búsqueda">
+                              <X size={11} />
+                            </button>
+                          </span>
+                        )}
+                        {searchAxisFilter !== 0 && axesById[searchAxisFilter] && (
+                          <span className="active-filter-pill gold">
+                            Eje {searchAxisFilter}: <strong>{AXIS_SHORT_LABELS_ES[searchAxisFilter]}</strong>
+                            <button type="button" onClick={() => setSearchAxisFilter(0)} title="Quitar filtro de eje">
+                              <X size={11} />
+                            </button>
+                          </span>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        {searchQuery.trim() && (
+                          <button
+                            type="button"
+                            className={`btn ${showConceptDrawer ? 'btn-primary' : ''}`}
+                            style={{ padding: '3px 9px', fontSize: 11.5 }}
+                            onClick={() => setShowConceptDrawer((v) => !v)}
+                          >
+                            <Sparkles size={12} /> {showConceptDrawer ? 'Ocultar conceptos' : 'Ver todos los conceptos (26)'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          style={{ padding: '3px 8px', fontSize: 11.5 }}
+                          onClick={() => { setSearchQuery(''); setSearchAxisFilter(0); setAxisInfoId(null); setShowConceptDrawer(false); }}
+                        >
+                          Limpiar todo
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {searchResults.terms.length > 1 && (
-                    <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 9 }}>
+                    <div style={{ fontSize: 11.8, color: 'var(--accent)', marginTop: 8 }}>
                       Expansión semántica Pāli/Español activa: buscando simultáneamente <strong>{searchResults.terms.join(' · ')}</strong>
                     </div>
                   )}
                 </div>
+
+                {/* EXPANDED 26-CONCEPT CATALOG (shown when query is empty OR whenever user clicks "Ver todos los conceptos") */}
+                {(!searchQuery.trim() || showConceptDrawer) && (
+                  <div className="card-soft" style={{ marginBottom: 16 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)' }}>
+                          {lang === 'en'
+                            ? 'Explore 26 Core Concepts by Category'
+                            : 'Elegí un concepto para abrir su guía de orientación, pasajes y comentarios:'}
+                        </div>
+                        <div style={{ fontSize: 11.8, color: 'var(--ink-muted)', marginTop: 2 }}>
+                          {searchAxisFilter !== 0
+                            ? `Combinado con Eje ${searchAxisFilter} (${AXIS_SHORT_LABELS_ES[searchAxisFilter]}) — o explorá los suttas del Eje abajo.`
+                            : 'Podés elegir uno de estos 26 conceptos o escribir cualquier palabra o pregunta libre arriba.'}
+                        </div>
+                      </div>
+                      {searchQuery.trim() && (
+                        <button className="btn btn-ghost" style={{ padding: '3px 8px', fontSize: 11.5 }} onClick={() => setShowConceptDrawer(false)}>
+                          <X size={13} /> Ocultar
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid-2" style={{ gap: 12 }}>
+                      {(lang === 'en' ? CONCEPT_GROUPS_EN : CONCEPT_GROUPS_ES).map((grp) => (
+                        <div key={grp.group} style={{ background: 'var(--bg-elev)', border: '1px solid var(--border)', borderRadius: 9, padding: '10px 12px' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--gold)', marginBottom: 7 }}>
+                            {grp.group}
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                            {grp.items.map((concept) => (
+                              <button
+                                key={concept}
+                                className={`chip ${normalizeText(searchQuery) === normalizeText(concept) ? 'active' : ''}`}
+                                onClick={() => { setSearchQuery(concept); setShowConceptDrawer(false); }}
+                              >
+                                <Sparkles size={10} /> {concept}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* CURATED SMART ORIENTATION ADVISOR (Interactive questions + progressive reading path!) */}
                 {conceptGuide && (
@@ -1473,16 +1703,44 @@ export default function App() {
 
                 {/* Search results body */}
                 {!searchQuery.trim() ? (
-                  <div className="card-soft">
-                    <div style={{ fontWeight: 700, marginBottom: 10 }}>Elegí un concepto para abrir su guía de orientación y buscar todos sus pasajes y comentarios:</div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                      {QUICK_TOPICS.map((t) => (
-                        <button key={t} className="chip" onClick={() => setSearchQuery(t)}>
-                          <Sparkles size={11} /> {t}
-                        </button>
-                      ))}
+                  searchAxisFilter !== 0 && axesById[searchAxisFilter] ? (
+                    <div>
+                      <div className="advisor-card" style={{ padding: '14px 18px', marginBottom: 14 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                          <div>
+                            <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8, color: 'var(--accent)' }}>
+                              Eje {searchAxisFilter} · {axesById[searchAxisFilter].suttas.length} Suttas incluidos
+                            </div>
+                            <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 20, margin: '4px 0 6px' }}>
+                              {axesById[searchAxisFilter].title}
+                            </h2>
+                            <p style={{ margin: 0, fontSize: 13.2, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
+                              {axesById[searchAxisFilter].desc}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                        {axesById[searchAxisFilter].suttas.map((mn) => {
+                          const s = suttasById[mn];
+                          if (!s) return null;
+                          return (
+                            <div key={mn} className="card" style={{ cursor: 'pointer' }} onClick={() => openSutta(mn)}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, flexWrap: 'wrap', gap: 6 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <span className="badge-mn">MN {s.num}</span>
+                                  <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 15.5 }}>{s.pali}</strong>
+                                  <span style={{ color: 'var(--ink-muted)', fontStyle: 'italic', fontSize: 13 }}>— {getSuttaSubtitle(s)}</span>
+                                </div>
+                                <span className="badge-gold">Ed. orig. p. {s.bookPage}</span>
+                              </div>
+                              {s.summary && <div style={{ fontSize: 12.6, color: 'var(--ink-muted)', lineHeight: 1.5 }}>{s.summary}</div>}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  ) : null
                 ) : searchMode === 'paragraphs' ? (
                   <div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>

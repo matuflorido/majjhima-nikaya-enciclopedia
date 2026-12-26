@@ -2054,3 +2054,140 @@ mark {
   align-items: center;
   color: var(--ink-subtle);
 }
+
+/* ==================== ENHANCED SEARCH AXIS (i), CLEAR X & ACTIVE FILTERS ==================== */
+.search-clear-btn {
+  border: none;
+  background: var(--bg-soft);
+  color: var(--ink-muted);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s;
+}
+
+.search-clear-btn:hover {
+  background: var(--accent);
+  color: #FFF;
+}
+
+.axis-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  overflow: hidden;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.axis-chip-wrap:hover {
+  border-color: var(--accent);
+}
+
+.axis-chip-wrap.active {
+  background: var(--accent);
+  border-color: var(--gold);
+  color: #FFF;
+}
+
+.axis-chip-main {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11.8px;
+  font-weight: 600;
+  padding: 4px 7px 4px 10px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.axis-info-btn {
+  border: none;
+  border-left: 1px solid rgba(120, 110, 95, 0.22);
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 11px;
+  width: 22px;
+  height: 23px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.axis-chip-wrap.active .axis-info-btn {
+  color: #F4E1B4;
+  border-left-color: rgba(255, 255, 255, 0.25);
+}
+
+.axis-info-btn:hover,
+.axis-info-btn.open {
+  background: var(--gold);
+  color: #FFF !important;
+}
+
+.axis-info-card {
+  margin-top: 10px;
+  padding: 11px 14px;
+  border-radius: 9px;
+  background: var(--bg-tint);
+  border: 1px solid var(--accent);
+  border-left: 4px solid var(--gold);
+}
+
+.active-filters-strip {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.active-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.8px;
+  padding: 3px 6px 3px 9px;
+  border-radius: 99px;
+  background: var(--accent-light);
+  color: var(--accent);
+  border: 1px solid rgba(28, 78, 60, 0.28);
+}
+
+.active-filter-pill.gold {
+  background: var(--gold-light);
+  color: var(--gold);
+  border-color: rgba(180, 121, 27, 0.35);
+}
+
+.active-filter-pill button {
+  border: none;
+  background: rgba(0, 0, 0, 0.08);
+  color: inherit;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.active-filter-pill button:hover {
+  background: rgba(0, 0, 0, 0.22);
+}

@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
-  X, Play, Headphones, ExternalLink, Clock, Video, Volume2, Sparkles
+  X, Play, Headphones, ExternalLink, Clock, Video, Volume2, Sparkles,
+  Subtitles, List, Search, CheckCircle2
 } from 'lucide-react';
 
 function fmtTime(sec = 0) {
@@ -24,12 +25,35 @@ export default function MediaLectureModal({
   const [activeParaLabel, setActiveParaLabel] = useState(session?.paraLabel || '');
   const [activeAudioUrl, setActiveAudioUrl] = useState(session?.audioUrl || '');
   const [playbackRate, setPlaybackRate] = useState(1.0);
-  const [enableCaptions, setEnableCaptions] = useState(true);
+  const [enableCaptions, setEnableCaptions] = useState(false);
   const [voiceEnhance, setVoiceEnhance] = useState(true);
   const [volumeBoost, setVolumeBoost] = useState(1.35); // 1.0 | 1.35 | 1.8
+
+  // Calibrated Bhikkhu Bodhi Subtitles (ES / PT / ZH / EN Pāli) + YouTube IFrame Live Sync
+  const [subData, setSubData] = useState(null); // { videoId, mn, title, langs?, cues: [{ s, e, en, es, pt?, zh? }] }
+  const [subLoading, setSubLoading] = useState(false);
+  const initialSubMode = ['es', 'pt', 'zh', 'en'].includes(lang) ? lang : 'es';
+  const [subMode, setSubMode] = useState(initialSubMode); // 'es' | 'pt' | 'zh' | 'en' | 'dual' | 'off'
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [transcriptQuery, setTranscriptQuery] = useState('');
+  const [currentTimeSec, setCurrentTimeSec] = useState(session?.startSec || 0);
+  const [ytSynced, setYtSynced] = useState(false);
+
+  useEffect(() => {
+    if (['es', 'pt', 'zh', 'en'].includes(lang)) setSubMode(lang);
+  }, [lang]);
+
+  const iframeRef = useRef(null);
+  const transcriptListRef = useRef(null);
+  const activeCueRowRef = useRef(null);
+  const ytSyncedRef = useRef(false);
   const audioRef = useRef(null);
   const audioCtxRef = useRef(null);
   const dspRef = useRef(null); // { hp, presence, deHiss, comp, gain }
+
+  useEffect(() => {
+    ytSyncedRef.current = ytSynced;
+  }, [ytSynced]);
 
   useEffect(() => {
     if (!session) return;
@@ -41,7 +65,10 @@ export default function MediaLectureModal({
       const vid = session.videoId || videos[0]?.videoId || '';
       const vObj = videos.find((v) => v.videoId === vid) || videos[0];
       setActiveVideoId(vid);
-      setStartSec(session.startSec || 0);
+      const initStart = session.startSec || 0;
+      setStartSec(initStart);
+      setCurrentTimeSec(initStart);
+      setYtSynced(false);
       setActiveTitle(session.title || vObj?.title || '');
       setActiveSnippet(session.snippet || '');
       setActiveParaLabel(session.paraLabel || '');
@@ -54,6 +81,137 @@ export default function MediaLectureModal({
       setActiveParaLabel('');
     }
   }, [session]);
+
+  // Fetch calibrated subtitles for the active YouTube video (local cache -> Firebase Hosting CDN)
+  useEffect(() => {
+    if (activeKind !== 'video' || !activeVideoId) {
+      setSubData(null);
+      setSubLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSubLoading(true);
+    setSubData(null);
+    setTranscriptQuery('');
+
+    const loadSubs = async () => {
+      try {
+        if (window.theravadaAPI?.fetchVideoSubtitles) {
+          const res = await window.theravadaAPI.fetchVideoSubtitles(activeVideoId);
+          if (!cancelled) {
+            setSubData(res?.ok && res?.data?.cues?.length ? res.data : null);
+          }
+        } else {
+          const r = await fetch(`https://majjhima-enciclopedia.web.app/subtitles/${encodeURIComponent(activeVideoId)}.json`);
+          if (r.ok) {
+            const d = await r.json();
+            if (!cancelled && Array.isArray(d?.cues) && d.cues.length) {
+              setSubData(d);
+            }
+          }
+        }
+      } catch (_) {
+        if (!cancelled) setSubData(null);
+      } finally {
+        if (!cancelled) setSubLoading(false);
+      }
+    };
+    loadSubs();
+    return () => { cancelled = true; };
+  }, [activeKind, activeVideoId]);
+
+  // Listen to YouTube IFrame Player API postMessage updates (infoDelivery.currentTime)
+  useEffect(() => {
+    if (activeKind !== 'video' || !activeVideoId) return;
+    const onMessage = (e) => {
+      if (!e.origin || !/youtube(-nocookie)?\.com$/i.test(e.origin.replace(/^https?:\/\//i, ''))) return;
+      let msg = e.data;
+      if (typeof msg === 'string') {
+        try { msg = JSON.parse(msg); } catch (_) { return; }
+      }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.event === 'infoDelivery' && msg.info) {
+        if (typeof msg.info.currentTime === 'number' && !Number.isNaN(msg.info.currentTime)) {
+          setCurrentTimeSec(msg.info.currentTime);
+          if (!ytSyncedRef.current) setYtSynced(true);
+        }
+      } else if (msg.event === 'onReady') {
+        if (!ytSyncedRef.current) setYtSynced(true);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [activeKind, activeVideoId]);
+
+  // Handshake with YouTube iframe so it starts emitting currentTime ~4x/second
+  const sendYtHandshake = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
+      win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*');
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    if (activeKind !== 'video' || !activeVideoId) return;
+    setYtSynced(false);
+    let tries = 0;
+    const iv = setInterval(() => {
+      if (ytSyncedRef.current || tries >= 12) {
+        clearInterval(iv);
+        return;
+      }
+      tries += 1;
+      sendYtHandshake();
+    }, 650);
+    return () => clearInterval(iv);
+  }, [activeKind, activeVideoId, startSec, enableCaptions]);
+
+  // Determine the currently active subtitle cue index for currentTimeSec
+  const activeCueIndex = useMemo(() => {
+    const cues = subData?.cues;
+    if (!cues || !cues.length) return -1;
+    const t = currentTimeSec;
+    // Exact range match first
+    for (let i = 0; i < cues.length; i++) {
+      if (t >= cues[i].s - 0.25 && t <= cues[i].e + 0.6) return i;
+    }
+    // Nearest preceding cue within 5s (keeps caption readable across brief pauses)
+    let best = -1;
+    for (let i = 0; i < cues.length; i++) {
+      if (cues[i].s <= t) best = i;
+      else break;
+    }
+    if (best >= 0 && t - cues[best].e <= 5.5) return best;
+    return best >= 0 ? best : 0;
+  }, [subData, currentTimeSec]);
+
+  // Filtered transcript cues for search box inside the expandable reader (searches ES, PT, ZH and EN)
+  const filteredCues = useMemo(() => {
+    const cues = subData?.cues || [];
+    const q = transcriptQuery.trim().toLowerCase();
+    if (!q) return cues.map((c, idx) => ({ ...c, _idx: idx }));
+    return cues
+      .map((c, idx) => ({ ...c, _idx: idx }))
+      .filter(
+        (c) =>
+          (c.es || '').toLowerCase().includes(q) ||
+          (c.pt || '').toLowerCase().includes(q) ||
+          (c.zh || '').toLowerCase().includes(q) ||
+          (c.en || '').toLowerCase().includes(q)
+      );
+  }, [subData, transcriptQuery]);
+
+  // Auto-keep active cue centered inside transcript drawer when open and not filtering
+  useEffect(() => {
+    if (!showTranscript || transcriptQuery.trim() || activeCueIndex < 0) return;
+    const container = transcriptListRef.current;
+    const row = activeCueRowRef.current;
+    if (!container || !row) return;
+    const targetTop = row.offsetTop - container.offsetTop - container.clientHeight / 2 + row.clientHeight / 2;
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+  }, [activeCueIndex, showTranscript, transcriptQuery]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -144,12 +302,48 @@ export default function MediaLectureModal({
     else window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  const isHttpOrigin =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'http:' || window.location.protocol === 'https:');
+  const ytOriginParam = isHttpOrigin ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
+
   const ytEmbedUrl = activeVideoId
-    ? `https://www.youtube.com/embed/${activeVideoId}?start=${Math.max(0, Math.floor(startSec || 0))}&autoplay=1&rel=0&modestbranding=1&playsinline=1${enableCaptions ? '&cc_load_policy=1&cc_lang_pref=en' : ''}`
+    ? `https://www.youtube.com/embed/${activeVideoId}?start=${Math.max(0, Math.floor(startSec || 0))}&autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1${ytOriginParam}${enableCaptions ? '&cc_load_policy=1&cc_lang_pref=en' : ''}`
     : '';
   const ytWatchUrl = activeVideoId
-    ? `https://www.youtube.com/watch?v=${activeVideoId}${startSec > 0 ? `&t=${Math.floor(startSec)}s` : ''}`
+    ? `https://www.youtube.com/watch?v=${activeVideoId}${Math.floor(currentTimeSec || startSec || 0) > 0 ? `&t=${Math.floor(currentTimeSec || startSec || 0)}s` : ''}`
     : '';
+
+  const seekVideoTo = (sec) => {
+    const target = Math.max(0, Math.floor(sec || 0));
+    setCurrentTimeSec(target);
+    if (ytSyncedRef.current && iframeRef.current?.contentWindow) {
+      try {
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({ event: 'command', func: 'seekTo', args: [target, true] }),
+          '*'
+        );
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+          '*'
+        );
+        return;
+      } catch (_) {}
+    }
+    setStartSec(target);
+  };
+
+  const activeCue = subData?.cues && activeCueIndex >= 0 ? subData.cues[activeCueIndex] : null;
+  const hasPtSubs = Boolean(subData?.cues?.some((c) => c?.pt));
+  const hasZhSubs = Boolean(subData?.cues?.some((c) => c?.zh));
+  const dualPrimaryKey = lang === 'pt' && hasPtSubs ? 'pt' : lang === 'zh' && hasZhSubs ? 'zh' : 'es';
+  const getCueText = (cue, mode) => {
+    if (!cue) return '';
+    if (mode === 'pt') return cue.pt || cue.es || cue.en || '';
+    if (mode === 'zh') return cue.zh || cue.es || cue.en || '';
+    if (mode === 'en') return cue.en || '';
+    return cue.es || cue.en || '';
+  };
 
   return (
     <div className="modal-backdrop" style={{ zIndex: 280 }} onClick={onClose}>
@@ -224,13 +418,193 @@ export default function MediaLectureModal({
             <div style={{ flexShrink: 0 }}>
               <div className="media-yt-frame-wrap">
                 <iframe
+                  ref={iframeRef}
                   key={`${activeVideoId}-${startSec}-${enableCaptions ? 'cc' : 'nocc'}`}
                   src={ytEmbedUrl}
                   title={activeTitle || `MN ${session.mn} Bhikkhu Bodhi`}
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
+                  onLoad={() => {
+                    sendYtHandshake();
+                    setTimeout(sendYtHandshake, 600);
+                  }}
                 />
+              </div>
+
+              {/* CALIBRATED BHIKKHU BODHI SYNCED SUBTITLE BAR & INTERACTIVE TRANSCRIPT */}
+              <div className="media-sub-box">
+                <div className="media-sub-header">
+                  <div className="media-sub-title">
+                    <Subtitles size={13} />
+                    <span>
+                      {isEn ? 'Calibrated Subtitles · Ven. Bhikkhu Bodhi' : 'Subtítulos Calibrados · Ven. Bhikkhu Bodhi'}
+                    </span>
+                    {subData && ytSynced && (
+                      <span
+                        title={isEn ? 'Synced live with YouTube timer' : 'Sincronizado en vivo con el reproductor'}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 700, color: '#15803D', marginLeft: 4 }}
+                      >
+                        <span className="media-sub-sync-dot" />
+                        {fmtTime(currentTimeSec)}
+                      </span>
+                    )}
+                  </div>
+
+                  {subData && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                      {[
+                        { id: 'es', label: 'ES', available: true },
+                        { id: 'pt', label: 'PT', available: hasPtSubs },
+                        { id: 'zh', label: '中文', available: hasZhSubs },
+                        { id: 'en', label: 'EN (Pāli)', available: true },
+                        { id: 'dual', label: `${dualPrimaryKey === 'pt' ? 'PT' : dualPrimaryKey === 'zh' ? '中文' : 'ES'} + EN`, available: true },
+                        { id: 'off', label: isEn ? 'Hide' : 'Ocultar', available: true }
+                      ]
+                        .filter((m) => m.available)
+                        .map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className={`chip ${subMode === m.id ? 'active' : ''}`}
+                            style={{ fontSize: 10.5, padding: '2px 7px' }}
+                            onClick={() => setSubMode(m.id)}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      <button
+                        type="button"
+                        className={`chip ${showTranscript ? 'active' : ''}`}
+                        style={{ fontSize: 10.5, padding: '2px 8px' }}
+                        onClick={() => setShowTranscript((v) => !v)}
+                        title={isEn ? 'Open clickable full lecture transcript' : 'Abrir transcripción completa (clic para saltar en el video)'}
+                      >
+                        <List size={11} /> {isEn ? 'Transcript' : 'Transcripción'} ({subData.cues.length})
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {subLoading ? (
+                  <div className="media-sub-empty">
+                    <span>{isEn ? 'Loading calibrated subtitles…' : 'Buscando subtítulos calibrados de esta charla…'}</span>
+                  </div>
+                ) : subData ? (
+                  <>
+                    {subMode !== 'off' && (
+                      <>
+                        <div className="media-sub-stage">
+                          {activeCue ? (
+                            <>
+                              {subMode === 'dual' ? (
+                                <>
+                                  <div className="media-sub-stage-es">{getCueText(activeCue, dualPrimaryKey)}</div>
+                                  {activeCue.en && <div className="media-sub-stage-en">{activeCue.en}</div>}
+                                </>
+                              ) : subMode === 'en' ? (
+                                <div className="media-sub-stage-en primary-lang">{activeCue.en}</div>
+                              ) : (
+                                <div className="media-sub-stage-es">{getCueText(activeCue, subMode)}</div>
+                              )}
+                            </>
+                          ) : (
+                            <div className="media-sub-stage-en">
+                              {isEn ? 'Press Play to follow live calibrated subtitles.' : 'Presioná Play en el video para seguir los subtítulos en vivo.'}
+                            </div>
+                          )}
+                        </div>
+                        <div className="media-sub-stage-meta">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <CheckCircle2 size={11} color="#4ADE80" />
+                            {isEn
+                              ? 'Pāli & doctrinal terms verified against Majjhima Nikāya'
+                              : 'Términos Pāli y doctrina calibrados con las notas de Bhikkhu Bodhi'}
+                          </span>
+                          {activeCue && (
+                            <span style={{ fontFamily: 'ui-monospace, monospace' }}>
+                              {fmtTime(activeCue.s)} – {fmtTime(activeCue.e)}
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {showTranscript && (
+                      <div className="media-sub-transcript">
+                        <div className="media-sub-search-bar">
+                          <Search size={13} color="var(--ink-subtle)" />
+                          <input
+                            type="text"
+                            value={transcriptQuery}
+                            onChange={(e) => setTranscriptQuery(e.target.value)}
+                            placeholder={isEn ? 'Search inside this lecture (e.g. mūla, nibbāna, dukkha)…' : 'Buscar en esta charla (ej. mūla, raíz, 涅槃, dukkha)…'}
+                          />
+                          {transcriptQuery && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost"
+                              style={{ padding: '2px 6px', fontSize: 11 }}
+                              onClick={() => setTranscriptQuery('')}
+                            >
+                              {isEn ? 'Clear' : 'Limpiar'}
+                            </button>
+                          )}
+                        </div>
+                        <div className="media-sub-list" ref={transcriptListRef}>
+                          {filteredCues.length === 0 ? (
+                            <div style={{ padding: 14, textAlign: 'center', fontSize: 12, color: 'var(--ink-subtle)' }}>
+                              {isEn ? 'No matching segments in this video.' : 'No se encontraron fragmentos con ese término.'}
+                            </div>
+                          ) : (
+                            filteredCues.map((c) => {
+                              const isActive = c._idx === activeCueIndex;
+                              const mainRowMode = subMode === 'dual' ? dualPrimaryKey : subMode === 'off' ? dualPrimaryKey : subMode;
+                              return (
+                                <button
+                                  key={`${c._idx}-${c.s}`}
+                                  ref={isActive ? activeCueRowRef : null}
+                                  type="button"
+                                  className={`media-sub-row ${isActive ? 'active' : ''}`}
+                                  onClick={() => seekVideoTo(c.s)}
+                                  title={isEn ? `Jump to ${fmtTime(c.s)}` : `Saltar al minuto ${fmtTime(c.s)}`}
+                                >
+                                  <span className="media-sub-time">{fmtTime(c.s)}</span>
+                                  <span className="media-sub-row-text">
+                                    {mainRowMode !== 'en' && (
+                                      <span className="media-sub-row-es">{getCueText(c, mainRowMode)}</span>
+                                    )}
+                                    {(subMode === 'en' || subMode === 'dual') && c.en && (
+                                      <span className="media-sub-row-en">{c.en}</span>
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="media-sub-empty">
+                    <span>
+                      {isEn
+                        ? 'Calibrated Spanish/Pāli subtitles for this lecture are in the automatic processing queue.'
+                        : 'Los subtítulos calibrados en español/Pāli para esta charla están en la cola automática de procesamiento.'}
+                    </span>
+                    <button
+                      type="button"
+                      className={`chip ${enableCaptions ? 'active' : ''}`}
+                      style={{ fontSize: 11 }}
+                      onClick={() => setEnableCaptions((v) => !v)}
+                    >
+                      {enableCaptions
+                        ? (isEn ? 'YouTube CC: ON' : 'CC nativo YouTube: ON')
+                        : (isEn ? 'Enable YouTube CC meanwhile' : 'Activar CC de YouTube mientras tanto')}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {activeSnippet && (
@@ -252,9 +626,9 @@ export default function MediaLectureModal({
                     className={`chip ${enableCaptions ? 'active' : ''}`}
                     style={{ fontSize: 11 }}
                     onClick={() => setEnableCaptions((v) => !v)}
-                    title="Activar o desactivar subtítulos en inglés (CC) en el video de YouTube"
+                    title="Activar o desactivar subtítulos nativos (CC) dentro del reproductor de YouTube"
                   >
-                    CC · Subtítulos EN
+                    CC · YouTube
                   </button>
                   {audios.length > 0 && (
                     <button
@@ -373,11 +747,16 @@ export default function MediaLectureModal({
                       className={`chip ${isCurrent ? 'active' : ''}`}
                       style={{ fontSize: 11.2 }}
                       onClick={() => {
-                        setActiveVideoId(anc.videoId);
-                        setStartSec(anc.startSec);
                         setActiveTitle(anc.videoTitle);
                         setActiveSnippet(anc.snippet || '');
                         setActiveParaLabel(lbl);
+                        if (anc.videoId === activeVideoId) {
+                          seekVideoTo(anc.startSec);
+                        } else {
+                          setActiveVideoId(anc.videoId);
+                          setStartSec(anc.startSec);
+                          setCurrentTimeSec(anc.startSec);
+                        }
                       }}
                     >
                       <span style={{ color: isCurrent ? '#F4DA93' : '#CC2929', fontWeight: 800 }}>▶</span>
@@ -403,6 +782,7 @@ export default function MediaLectureModal({
                     onClick={() => {
                       setActiveVideoId(v.videoId);
                       setStartSec(0);
+                      setCurrentTimeSec(0);
                       setActiveTitle(v.title);
                       setActiveSnippet('');
                       setActiveParaLabel('');

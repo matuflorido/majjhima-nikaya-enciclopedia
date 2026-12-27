@@ -11,3 +11,4 @@ assets/
 .env.*
 theravada-cache/
 tts-audio-cache/
+firebase-public/subtitles/

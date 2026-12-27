@@ -2,13 +2,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck, Users, RefreshCw, Highlighter, StickyNote, Bookmark,
   MessageSquare, Search, Laptop, Globe, Clock, BookOpen, AlertCircle,
-  MailCheck, ExternalLink
+  MailCheck, ExternalLink, Ban, CheckCircle2, Lock, Unlock
 } from 'lucide-react';
 import {
   ADMIN_EMAIL,
   fetchAllBetaUsersAdmin,
   fetchUserStudyBundleAdmin,
   fetchAllFeedbackAdmin,
+  fetchAllAccessControlsAdmin,
+  setUserBlockedAdmin,
+  fetchAppAccessMetaAdmin,
+  saveAppAccessMetaAdmin,
   sendAdminEmailVerification
 } from '../services/firebaseClient';
 import { HIGHLIGHT_COLORS } from './BookAnnotations';
@@ -38,6 +42,13 @@ function platformLabel(p) {
 export default function BetaAdminDashboard({ user, onOpenSutta }) {
   const [users, setUsers] = useState([]);
   const [feedbackList, setFeedbackList] = useState([]);
+  const [accessMap, setAccessMap] = useState({});
+  const [appAccessMeta, setAppAccessMeta] = useState(null);
+  const [accessBusyUid, setAccessBusyUid] = useState('');
+  const [selectedForBulk, setSelectedForBulk] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [blockReasonDraft, setBlockReasonDraft] = useState('');
+  const [globalBusy, setGlobalBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [needsVerify, setNeedsVerify] = useState(false);
@@ -60,12 +71,16 @@ export default function BetaAdminDashboard({ user, onOpenSutta }) {
     setError('');
     setNeedsVerify(false);
     try {
-      const [uList, fbList] = await Promise.all([
+      const [uList, fbList, accMap, metaDoc] = await Promise.all([
         fetchAllBetaUsersAdmin(),
-        fetchAllFeedbackAdmin()
+        fetchAllFeedbackAdmin(),
+        fetchAllAccessControlsAdmin().catch(() => ({})),
+        fetchAppAccessMetaAdmin().catch(() => null)
       ]);
       setUsers(uList);
       setFeedbackList(fbList);
+      setAccessMap(accMap);
+      setAppAccessMeta(metaDoc);
       if (uList.length > 0 && !selectedUid) {
         setSelectedUid(uList[0].uid);
       }
@@ -134,6 +149,83 @@ export default function BetaAdminDashboard({ user, onOpenSutta }) {
     }
   };
 
+  const handleToggleUserBlock = async (targetUser) => {
+    if (!targetUser?.uid || targetUser.uid === user?.uid) return;
+    const currentlyBlocked = Boolean(accessMap[targetUser.uid]?.blocked);
+    const nextBlocked = !currentlyBlocked;
+    const reason = nextBlocked ? (blockReasonDraft.trim() || 'Acceso revocado por el administrador de la Beta.') : '';
+    setAccessBusyUid(targetUser.uid);
+    setError('');
+    try {
+      await setUserBlockedAdmin(targetUser.uid, nextBlocked, reason);
+      setAccessMap((prev) => ({
+        ...prev,
+        [targetUser.uid]: { blocked: nextBlocked, reason, blockedBy: ADMIN_EMAIL, updatedAtMs: Date.now() }
+      }));
+      if (nextBlocked) setBlockReasonDraft('');
+    } catch (e) {
+      setError(`No se pudo actualizar el acceso del usuario: ${e.message}`);
+    } finally {
+      setAccessBusyUid('');
+    }
+  };
+
+  const toggleBulkSelect = (uid) => {
+    if (uid === user?.uid) return;
+    setSelectedForBulk((prev) => (prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid]));
+  };
+
+  const handleBulkBlock = async (nextBlocked) => {
+    const targets = selectedForBulk.filter((uid) => uid !== user?.uid);
+    if (!targets.length) return;
+    setBulkBusy(true);
+    setError('');
+    const reason = nextBlocked ? (blockReasonDraft.trim() || 'Acceso revocado por el administrador de la Beta.') : '';
+    try {
+      for (const uid of targets) {
+        await setUserBlockedAdmin(uid, nextBlocked, reason);
+      }
+      setAccessMap((prev) => {
+        const next = { ...prev };
+        targets.forEach((uid) => {
+          next[uid] = { blocked: nextBlocked, reason, blockedBy: ADMIN_EMAIL, updatedAtMs: Date.now() };
+        });
+        return next;
+      });
+      setSelectedForBulk([]);
+      if (nextBlocked) setBlockReasonDraft('');
+    } catch (e) {
+      setError(`No se pudo actualizar el lote de usuarios: ${e.message}`);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleUpdateGlobalAccess = async (patch) => {
+    if (!appAccessMeta?.corpusKeyHex) {
+      setError('meta/app_access todavía no tiene clave AES-256 cargada.');
+      return;
+    }
+    setGlobalBusy(true);
+    setError('');
+    try {
+      const next = {
+        betaPaused: patch.betaPaused !== undefined ? patch.betaPaused : Boolean(appAccessMeta.betaPaused),
+        pauseMessage: patch.pauseMessage !== undefined ? patch.pauseMessage : (appAccessMeta.pauseMessage || ''),
+        offlineGraceDays: patch.offlineGraceDays !== undefined ? patch.offlineGraceDays : (appAccessMeta.offlineGraceDays ?? 14),
+        corpusKeyHex: appAccessMeta.corpusKeyHex
+      };
+      await saveAppAccessMetaAdmin(next);
+      setAppAccessMeta((prev) => ({ ...(prev || {}), ...next }));
+    } catch (e) {
+      setError(`Error actualizando control global: ${e.message}`);
+    } finally {
+      setGlobalBusy(false);
+    }
+  };
+
+  const blockedCount = Object.values(accessMap).filter((x) => x?.blocked).length;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header Banner */}
@@ -185,10 +277,44 @@ export default function BetaAdminDashboard({ user, onOpenSutta }) {
           <div style={{ fontFamily: 'var(--font-serif)', fontSize: 22, fontWeight: 700, color: 'var(--ink)', marginTop: 4 }}>{macCount} Mac · {winCount} Win</div>
         </div>
         <div className="card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: 11, color: 'var(--ink-subtle)', fontWeight: 700, textTransform: 'uppercase' }}>Reportes / Feedback</div>
-          <div style={{ fontFamily: 'var(--font-serif)', fontSize: 26, fontWeight: 700, color: 'var(--ink)', marginTop: 2 }}>{feedbackList.length}</div>
+          <div style={{ fontSize: 11, color: 'var(--ink-subtle)', fontWeight: 700, textTransform: 'uppercase' }}>Bloqueados / Feedback</div>
+          <div style={{ fontFamily: 'var(--font-serif)', fontSize: 22, fontWeight: 700, color: blockedCount > 0 ? '#a6342a' : 'var(--ink)', marginTop: 4 }}>{blockedCount} bloq. · {feedbackList.length} fb</div>
         </div>
       </div>
+
+      {/* Global Kill Switch & AES-256 Vault Status */}
+      {appAccessMeta && (
+        <div className="card" style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, borderLeft: `4px solid ${appAccessMeta.betaPaused ? '#a6342a' : 'var(--accent)'}` }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span className="badge-mn" style={appAccessMeta.betaPaused ? { background: 'rgba(166,52,42,0.14)', color: '#a6342a' } : undefined}>
+              {appAccessMeta.betaPaused ? <Lock size={11} style={{ verticalAlign: -1, marginRight: 4 }} /> : <Unlock size={11} style={{ verticalAlign: -1, marginRight: 4 }} />}
+              {appAccessMeta.betaPaused ? 'BETA PAUSADA GLOBALMENTE' : 'Bóveda AES-256 Activa · Acceso Abierto'}
+            </span>
+            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Gracia offline:</span>
+            {[3, 7, 14, 30].map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={`chip ${(appAccessMeta.offlineGraceDays ?? 14) === d ? 'active' : ''}`}
+                style={{ fontSize: 11, padding: '2px 7px' }}
+                disabled={globalBusy}
+                onClick={() => handleUpdateGlobalAccess({ offlineGraceDays: d })}
+              >
+                {d} d
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`btn ${appAccessMeta.betaPaused ? 'btn-primary' : ''}`}
+            style={!appAccessMeta.betaPaused ? { borderColor: '#a6342a', color: '#a6342a', fontSize: 11.8, padding: '5px 11px' } : { fontSize: 11.8, padding: '5px 11px' }}
+            disabled={globalBusy}
+            onClick={() => handleUpdateGlobalAccess({ betaPaused: !appAccessMeta.betaPaused })}
+          >
+            {appAccessMeta.betaPaused ? <><CheckCircle2 size={13} /> Reactivar a todos</> : <><Ban size={13} /> Bloquear a todos (Pausar Beta)</>}
+          </button>
+        </div>
+      )}
 
       {needsVerify && (
         <div className="card" style={{ border: '1.5px solid var(--gold)', background: 'var(--bg-amber)', padding: '14px 16px' }}>
@@ -221,7 +347,7 @@ export default function BetaAdminDashboard({ user, onOpenSutta }) {
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 340px) 1fr', gap: 14, alignItems: 'start' }}>
           {/* Left: Beta Users List */}
           <div className="card" style={{ padding: 12 }}>
-            <div className="global-search-box" style={{ width: '100%', marginBottom: 10, padding: '6px 10px' }}>
+            <div className="global-search-box" style={{ width: '100%', marginBottom: 8, padding: '6px 10px' }}>
               <Search size={13} color="var(--ink-subtle)" />
               <input
                 type="text"
@@ -232,37 +358,105 @@ export default function BetaAdminDashboard({ user, onOpenSutta }) {
               />
             </div>
 
+            {selectedForBulk.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8, padding: '6px 8px', borderRadius: 8, background: 'var(--bg-amber)', border: '1px solid var(--gold)' }}>
+                <span style={{ fontSize: 11.2, fontWeight: 700 }}>{selectedForBulk.length} selec.:</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ borderColor: '#a6342a', color: '#a6342a', padding: '2px 8px', fontSize: 11 }}
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkBlock(true)}
+                >
+                  <Ban size={11} /> Bloquear
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkBlock(false)}
+                >
+                  <CheckCircle2 size={11} /> Reactivar
+                </button>
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 540, overflowY: 'auto' }}>
               {filteredUsers.map((u) => {
                 const active = u.uid === selectedUid;
+                const isSelf = u.uid === user?.uid;
+                const isBlocked = Boolean(accessMap[u.uid]?.blocked);
+                const isChecked = selectedForBulk.includes(u.uid);
                 return (
-                  <button
+                  <div
                     key={u.uid}
-                    type="button"
                     onClick={() => setSelectedUid(u.uid)}
                     style={{
                       textAlign: 'left',
                       padding: '9px 11px',
                       borderRadius: 9,
-                      border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                      border: `1px solid ${isBlocked ? 'rgba(166,52,42,0.55)' : active ? 'var(--accent)' : 'var(--border)'}`,
                       background: active ? 'var(--bg-amber)' : 'var(--bg-soft)',
                       cursor: 'pointer'
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <strong style={{ fontSize: 13.2, color: 'var(--ink)' }}>{u.displayName || 'Sin nombre'}</strong>
-                      <span className="badge-mn" style={{ fontSize: 10 }}>{u.appVersion || 'beta'}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        {!isSelf && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => toggleBulkSelect(u.uid)}
+                            title="Seleccionar para bloqueo/reactivación en lote"
+                          />
+                        )}
+                        <strong style={{ fontSize: 13.2, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {u.displayName || 'Sin nombre'}
+                        </strong>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
+                        {isSelf ? (
+                          <span className="badge-gold" style={{ fontSize: 9.5 }}>ADMIN</span>
+                        ) : isBlocked ? (
+                          <span style={{ fontSize: 9.5, fontWeight: 800, padding: '1px 6px', borderRadius: 99, background: '#a6342a', color: '#fff' }}>BLOQ</span>
+                        ) : null}
+                        <span className="badge-mn" style={{ fontSize: 10 }}>{u.appVersion || 'beta'}</span>
+                      </div>
                     </div>
                     {u.email && (
                       <div style={{ fontSize: 11, color: 'var(--accent)', marginTop: 1 }}>{u.email}</div>
                     )}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4, fontSize: 10.8, color: 'var(--ink-muted)' }}>
-                      <span><Laptop size={10} style={{ verticalAlign: -1 }} /> {platformLabel(u.platform)}</span>
-                      {u.locale && <span><Globe size={10} style={{ verticalAlign: -1 }} /> {String(u.locale).toUpperCase()}</span>}
-                      {u.lastSuttaNum && <span><BookOpen size={10} style={{ verticalAlign: -1 }} /> MN {u.lastSuttaNum}</span>}
-                      <span><Clock size={10} style={{ verticalAlign: -1 }} /> {formatRelativeTime(u.updatedAtMs)}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, fontSize: 10.8, color: 'var(--ink-muted)' }}>
+                        <span><Laptop size={10} style={{ verticalAlign: -1 }} /> {platformLabel(u.platform)}</span>
+                        {u.locale && <span><Globe size={10} style={{ verticalAlign: -1 }} /> {String(u.locale).toUpperCase()}</span>}
+                        {u.lastSuttaNum && <span><BookOpen size={10} style={{ verticalAlign: -1 }} /> MN {u.lastSuttaNum}</span>}
+                        <span><Clock size={10} style={{ verticalAlign: -1 }} /> {formatRelativeTime(u.updatedAtMs)}</span>
+                      </div>
+                      {!isSelf && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{
+                            padding: '2px 7px',
+                            fontSize: 10.5,
+                            flexShrink: 0,
+                            borderColor: isBlocked ? 'var(--accent)' : 'rgba(166,52,42,0.45)',
+                            color: isBlocked ? 'var(--accent)' : '#a6342a'
+                          }}
+                          disabled={accessBusyUid === u.uid}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleUserBlock(u);
+                          }}
+                        >
+                          {isBlocked ? 'Reactivar' : 'Bloquear'}
+                        </button>
+                      )}
                     </div>
-                  </button>
+                  </div>
                 );
               })}
               {!loading && filteredUsers.length === 0 && (
@@ -292,6 +486,38 @@ export default function BetaAdminDashboard({ user, onOpenSutta }) {
                       <span>{platformLabel(selectedUser.platform)} · v{selectedUser.appVersion || '?'}</span>
                       <span>Última vez: {formatRelativeTime(selectedUser.updatedAtMs)}</span>
                     </div>
+                    {selectedUser.uid === user?.uid ? (
+                      <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--accent)' }}>
+                        <ShieldCheck size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
+                        Cuenta administradora protegida (no bloqueable). Seleccioná cualquier otro tester de la lista para bloquearlo individualmente, o usá las casillas ☑ para bloquear varios a la vez.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', marginTop: 8 }}>
+                        {!accessMap[selectedUser.uid]?.blocked && (
+                          <input
+                            type="text"
+                            value={blockReasonDraft}
+                            onChange={(e) => setBlockReasonDraft(e.target.value)}
+                            placeholder="Motivo opcional del bloqueo…"
+                            style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--ink)', fontSize: 11.5, width: 200 }}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          className={`btn ${accessMap[selectedUser.uid]?.blocked ? 'btn-primary' : ''}`}
+                          style={!accessMap[selectedUser.uid]?.blocked ? { borderColor: '#a6342a', color: '#a6342a', padding: '4px 10px', fontSize: 11.5 } : { padding: '4px 10px', fontSize: 11.5 }}
+                          disabled={accessBusyUid === selectedUser.uid}
+                          onClick={() => handleToggleUserBlock(selectedUser)}
+                        >
+                          {accessMap[selectedUser.uid]?.blocked
+                            ? <><CheckCircle2 size={12} /> Reactivar acceso</>
+                            : <><Ban size={12} /> Bloquear usuario</>}
+                        </button>
+                        {accessMap[selectedUser.uid]?.blocked && accessMap[selectedUser.uid]?.reason && (
+                          <span style={{ fontSize: 11.2, color: '#a6342a' }}>Motivo: {accessMap[selectedUser.uid].reason}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button className={`chip ${studyTab === 'highlights' ? 'active' : ''}`} onClick={() => setStudyTab('highlights')}>

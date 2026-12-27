@@ -22,6 +22,7 @@ import {
   setDoc,
   addDoc,
   deleteDoc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -241,6 +242,100 @@ export async function fetchAllFeedbackAdmin() {
     ...d.data(),
     createdAtMs: d.data().createdAt?.toMillis?.() || 0
   }));
+}
+
+// ============ REMOTE ACCESS CONTROL & ENCRYPTED VAULT KEY DELIVERY ============
+export function subscribeMyAccessStatus(uid, onUpdate) {
+  if (!uid) return () => {};
+  const { db } = ensureFirebase();
+  const ref = doc(db, 'access_control', uid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate({ blocked: false, reason: null });
+      } else {
+        const d = snap.data() || {};
+        onUpdate({ blocked: Boolean(d.blocked), reason: d.reason || null });
+      }
+    },
+    () => {
+      // Offline or transient error: rely on existing OS-encrypted lease until next online check
+    }
+  );
+}
+
+export function subscribeAppAccessMeta(onUpdate, onDenied) {
+  const { db } = ensureFirebase();
+  const ref = doc(db, 'meta', 'app_access');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+      } else {
+        onUpdate(snap.data() || null);
+      }
+    },
+    (err) => {
+      const msg = String(err?.code || err?.message || '').toLowerCase();
+      if (msg.includes('permission')) onDenied?.(err);
+    }
+  );
+}
+
+export async function fetchAllAccessControlsAdmin() {
+  const { db } = ensureFirebase();
+  const snap = await getDocs(collection(db, 'access_control'));
+  const map = {};
+  snap.docs.forEach((d) => {
+    const data = d.data() || {};
+    map[d.id] = {
+      blocked: Boolean(data.blocked),
+      reason: data.reason || '',
+      blockedBy: data.blockedBy || '',
+      updatedAtMs: data.updatedAt?.toMillis?.() || 0
+    };
+  });
+  return map;
+}
+
+export async function setUserBlockedAdmin(targetUid, blocked, reason = '') {
+  const { db } = ensureFirebase();
+  const ref = doc(db, 'access_control', targetUid);
+  await setDoc(ref, {
+    blocked: Boolean(blocked),
+    reason: reason && String(reason).trim() ? String(reason).trim().slice(0, 400) : null,
+    blockedBy: ADMIN_EMAIL,
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function fetchAppAccessMetaAdmin() {
+  const { db } = ensureFirebase();
+  const snap = await getDoc(doc(db, 'meta', 'app_access'));
+  return snap.exists() ? snap.data() : null;
+}
+
+export async function saveAppAccessMetaAdmin({ betaPaused = false, pauseMessage = null, offlineGraceDays = 14, corpusKeyHex }) {
+  const { db } = ensureFirebase();
+  const ref = doc(db, 'meta', 'app_access');
+  let keyToSave = corpusKeyHex;
+  if (!keyToSave) {
+    const existing = await getDoc(ref);
+    keyToSave = existing.exists() ? existing.data()?.corpusKeyHex : '';
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(String(keyToSave || ''))) {
+    throw new Error('Falta la clave AES-256 (64 hex) en meta/app_access.');
+  }
+  await setDoc(ref, {
+    betaPaused: Boolean(betaPaused),
+    pauseMessage: pauseMessage && String(pauseMessage).trim() ? String(pauseMessage).trim().slice(0, 600) : null,
+    offlineGraceDays: Math.max(0, Math.min(90, Number(offlineGraceDays) || 14)),
+    corpusKeyHex: String(keyToSave).toLowerCase(),
+    updatedBy: ADMIN_EMAIL,
+    updatedAt: serverTimestamp()
+  });
 }
 
 export async function saveLastReadingPosition(user, { lastSuttaNum, lastChapterNum }) {

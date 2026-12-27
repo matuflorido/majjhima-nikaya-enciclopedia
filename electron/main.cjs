@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, session, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, session, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -139,9 +139,21 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      devTools: !app.isPackaged
     }
   });
+
+  if (app.isPackaged) {
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      const key = String(input.key || '').toLowerCase();
+      const isDevShortcut =
+        key === 'f12' ||
+        ((input.meta || input.control) && input.alt && (key === 'i' || key === 'j' || key === 'c')) ||
+        (input.control && input.shift && (key === 'i' || key === 'j' || key === 'c'));
+      if (isDevShortcut) event.preventDefault();
+    });
+  }
 
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
@@ -1389,6 +1401,199 @@ ipcMain.handle('corpus:exportJson', async (_, { langCode, data } = {}) => {
     return { ok: true, path: res.filePath };
   } catch (err) {
     return { ok: false, error: err.message };
+  }
+});
+
+// ============ AES-256-GCM ENCRYPTED CORPUS VAULT + OS-ENCRYPTED OFFLINE LEASE ============
+let activeVaultKeyBuf = null;
+const vaultMemoryCache = new Map();
+
+function getVaultLeasePath() {
+  return path.join(app.getPath('userData'), 'vault.lease');
+}
+
+function loadLeaseFromDisk() {
+  try {
+    const leasePath = getVaultLeasePath();
+    if (!fs.existsSync(leasePath)) return null;
+    const raw = fs.readFileSync(leasePath);
+    let jsonStr = '';
+    if (safeStorage.isEncryptionAvailable()) {
+      jsonStr = safeStorage.decryptString(raw);
+    } else {
+      jsonStr = raw.toString('utf-8');
+    }
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed?.keyHex || !/^[0-9a-fA-F]{64}$/.test(parsed.keyHex)) return null;
+    if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+      try { fs.unlinkSync(leasePath); } catch (_) {}
+      return { expired: true };
+    }
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveLeaseToDisk(keyHex, graceDays = 14) {
+  const leasePath = getVaultLeasePath();
+  const days = Math.max(0, Math.min(90, Number(graceDays) || 14));
+  const payload = JSON.stringify({
+    keyHex,
+    grantedAt: Date.now(),
+    expiresAt: Date.now() + days * 86400 * 1000
+  });
+  if (safeStorage.isEncryptionAvailable()) {
+    fs.writeFileSync(leasePath, safeStorage.encryptString(payload));
+  } else {
+    fs.writeFileSync(leasePath, payload, 'utf-8');
+  }
+}
+
+function decryptVaultBuffer(encBuf, keyBuf) {
+  if (!encBuf || encBuf.length < 34 || encBuf.subarray(0, 4).toString('ascii') !== 'MNVC') {
+    throw new Error('Formato de bóveda inválido');
+  }
+  const iv = encBuf.subarray(5, 17);
+  const tag = encBuf.subarray(17, 33);
+  const ciphertext = encBuf.subarray(33);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuf, iv);
+  decipher.setAuthTag(tag);
+  const gz = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return zlib.gunzipSync(gz).toString('utf-8');
+}
+
+ipcMain.handle('vault:status', async () => {
+  if (activeVaultKeyBuf) return { ok: true, unlocked: true, source: 'memory' };
+  const lease = loadLeaseFromDisk();
+  if (lease?.expired) return { ok: true, unlocked: false, expired: true };
+  if (lease?.keyHex) {
+    activeVaultKeyBuf = Buffer.from(lease.keyHex, 'hex');
+    return { ok: true, unlocked: true, source: 'lease', expiresAt: lease.expiresAt };
+  }
+  return { ok: true, unlocked: false };
+});
+
+ipcMain.handle('vault:authorize', async (_, { keyHex, graceDays = 14 } = {}) => {
+  const clean = String(keyHex || '').trim();
+  if (!/^[0-9a-fA-F]{64}$/.test(clean)) {
+    return { ok: false, error: 'Clave de bóveda inválida' };
+  }
+  activeVaultKeyBuf = Buffer.from(clean, 'hex');
+  try {
+    saveLeaseToDisk(clean, graceDays);
+  } catch (_) {}
+  return { ok: true, unlocked: true };
+});
+
+ipcMain.handle('vault:revoke', async () => {
+  if (activeVaultKeyBuf) activeVaultKeyBuf.fill(0);
+  activeVaultKeyBuf = null;
+  vaultMemoryCache.clear();
+  try {
+    const leasePath = getVaultLeasePath();
+    if (fs.existsSync(leasePath)) fs.unlinkSync(leasePath);
+  } catch (_) {}
+  try {
+    const corpDir = getLocalCorporaDir();
+    if (fs.existsSync(corpDir)) fs.rmSync(corpDir, { recursive: true, force: true });
+  } catch (_) {}
+  return { ok: true };
+});
+
+ipcMain.handle('vault:readJson', async (_, filename) => {
+  try {
+    const base = path.basename(String(filename || ''));
+    if (!/^[a-z0-9_]+\.json$/i.test(base)) {
+      return { ok: false, error: 'Archivo no permitido' };
+    }
+    if (vaultMemoryCache.has(base)) {
+      return { ok: true, data: vaultMemoryCache.get(base) };
+    }
+
+    const encName = base.replace(/\.json$/i, '.enc');
+    const distEncPath = path.join(__dirname, '..', 'dist', 'data', encName);
+
+    if (fs.existsSync(distEncPath)) {
+      if (!activeVaultKeyBuf) {
+        const lease = loadLeaseFromDisk();
+        if (lease?.keyHex) activeVaultKeyBuf = Buffer.from(lease.keyHex, 'hex');
+      }
+      if (!activeVaultKeyBuf) {
+        return { ok: false, locked: true, error: 'Bóveda bloqueada: requiere autorización activa.' };
+      }
+      const encBuf = fs.readFileSync(distEncPath);
+      const rawJson = decryptVaultBuffer(encBuf, activeVaultKeyBuf);
+      const parsed = JSON.parse(rawJson);
+      vaultMemoryCache.set(base, parsed);
+      return { ok: true, data: parsed };
+    }
+
+    // Dev fallback (vite dev / non-encrypted public/data)
+    const devPath = path.join(__dirname, '..', 'public', 'data', base);
+    if (fs.existsSync(devPath)) {
+      const parsed = JSON.parse(fs.readFileSync(devPath, 'utf-8'));
+      vaultMemoryCache.set(base, parsed);
+      return { ok: true, data: parsed };
+    }
+    return { ok: false, notFound: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// ============ CALIBRATED BHIKKHU BODHI VIDEO SUBTITLES (HOT CDN + LOCAL OFFLINE CACHE) ============
+ipcMain.handle('subtitles:fetch', async (_, videoId) => {
+  const cleanId = String(videoId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanId || cleanId.length < 6 || cleanId.length > 20) {
+    return { ok: false, notFound: true };
+  }
+  const cacheDir = getCacheDir('subtitles-cache');
+  const cacheFile = path.join(cacheDir, `${cleanId}.json`);
+  let cachedFallback = null;
+  try {
+    if (fs.existsSync(cacheFile)) {
+      const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf-8'));
+      if (Array.isArray(cached?.cues) && cached.cues.length > 0) {
+        const has4 = Array.isArray(cached.langs) && cached.langs.includes('pt') && cached.langs.includes('zh');
+        if (has4) return { ok: true, data: cached, fromCache: true };
+        // Legacy 2-lang cached copy: try hot refresh from CDN to pick up PT + ZH, falling back cleanly if offline
+        cachedFallback = cached;
+      }
+    }
+  } catch (_) {}
+
+  // Check local firebase-public/subtitles in dev/local test
+  try {
+    const localDevPath = path.join(__dirname, '..', 'firebase-public', 'subtitles', `${cleanId}.json`);
+    if (fs.existsSync(localDevPath)) {
+      const data = JSON.parse(fs.readFileSync(localDevPath, 'utf-8'));
+      if (Array.isArray(data?.cues) && data.cues.length > 0) {
+        return { ok: true, data, fromCache: true };
+      }
+    }
+  } catch (_) {}
+
+  // Hot fetch from Firebase Hosting CDN and cache locally for offline reuse
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(`https://majjhima-enciclopedia.web.app/subtitles/${encodeURIComponent(cleanId)}.json`, {
+      signal: controller.signal,
+      headers: { 'User-Agent': `MajjhimaEnciclopedia/${app.getVersion()}` }
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      return cachedFallback ? { ok: true, data: cachedFallback, fromCache: true } : { ok: false, notFound: true };
+    }
+    const data = await res.json();
+    if (Array.isArray(data?.cues) && data.cues.length > 0) {
+      try { fs.writeFileSync(cacheFile, JSON.stringify(data), 'utf-8'); } catch (_) {}
+      return { ok: true, data, fromCache: false };
+    }
+    return cachedFallback ? { ok: true, data: cachedFallback, fromCache: true } : { ok: false, notFound: true };
+  } catch (err) {
+    return cachedFallback ? { ok: true, data: cachedFallback, fromCache: true } : { ok: false, error: err.message };
   }
 });
 

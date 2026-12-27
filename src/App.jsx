@@ -34,6 +34,7 @@ import {
   AXES_EN
 } from './utils/i18n';
 import { loadCachedSuttaTranslation } from './utils/localTranslatorEngine';
+import { loadProtectedJson } from './utils/vaultLoader';
 
 import AtlasView from './components/AtlasView';
 import PhraseInspector from './components/PhraseInspector';
@@ -59,11 +60,14 @@ import InfoGuideView from './components/InfoGuideView';
 import HomeHubView from './components/HomeHubView';
 import TranslationLabView from './components/TranslationLabView';
 import {
+  isAdminUser,
   subscribeAuth,
   signInGuest,
   updateUserDisplayName,
   touchProfile,
   logoutUser,
+  subscribeMyAccessStatus,
+  subscribeAppAccessMeta,
   subscribeFavorites,
   saveFavoriteCloud,
   deleteFavoriteCloud,
@@ -198,10 +202,14 @@ export default function App() {
   const [enSuttasMap, setEnSuttasMap] = useState(null);
   const [enLoading, setEnLoading] = useState(false);
 
-  // Offline Translated Corpora (Portuguese PT-BR & Traditional Chinese ZH-TW, merged from bundled JSON + userData/corpora)
+  // Offline Translated Corpora (Portuguese PT-BR & Traditional Chinese ZH-TW, merged from encrypted vault + userData/corpora)
   const [ptCorpus, setPtCorpus] = useState({});
   const [zhCorpus, setZhCorpus] = useState({});
   const [corpusBatchModal, setCorpusBatchModal] = useState({ open: false, lang: 'pt' });
+
+  // Nivel 2 Security: Encrypted AES-256 Vault + Remote Access Control
+  const [vaultUnlocked, setVaultUnlocked] = useState(() => !(typeof window !== 'undefined' && window.theravadaAPI?.vaultStatus));
+  const [accessLock, setAccessLock] = useState({ blocked: false, reason: '', isGlobalPause: false });
 
   // Local Offline Selection Study Pop-up (Dictionary · Explain · Translate — 0 AI by default!)
   const [selectionStudyPopup, setSelectionStudyPopup] = useState(null);
@@ -342,48 +350,135 @@ export default function App() {
     localStorage.setItem('mn_read_lang', readingLang);
   }, [readingLang]);
 
+  // Check OS-encrypted offline vault lease immediately on startup
+  useEffect(() => {
+    let cancelled = false;
+    if (!window.theravadaAPI?.vaultStatus) {
+      setVaultUnlocked(true);
+      return;
+    }
+    window.theravadaAPI.vaultStatus()
+      .then((res) => {
+        if (!cancelled && res?.unlocked) setVaultUnlocked(true);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // Real-time Remote Access Control + AES-256 Vault Key Delivery (blocked users are immediately revoked)
+  useEffect(() => {
+    if (!firebaseUser?.uid) return;
+    const isAdmin = isAdminUser(firebaseUser);
+    let userBlockedState = { blocked: false, reason: '' };
+    let globalMetaState = null;
+
+    const evaluateAccess = async () => {
+      if (!isAdmin && userBlockedState.blocked) {
+        setAccessLock({
+          blocked: true,
+          isGlobalPause: false,
+          reason: userBlockedState.reason || 'Tu acceso a esta versión Beta fue revocado por el administrador.'
+        });
+        setVaultUnlocked(false);
+        setEnSuttasMap(null);
+        setPtCorpus({});
+        setZhCorpus({});
+        setTranslationRefDb(null);
+        setBodhiMedia(null);
+        try { await window.theravadaAPI?.vaultRevoke?.(); } catch (_) {}
+        return;
+      }
+
+      if (!isAdmin && globalMetaState?.betaPaused) {
+        setAccessLock({
+          blocked: true,
+          isGlobalPause: true,
+          reason: globalMetaState.pauseMessage || 'Esta versión Beta se encuentra pausada temporalmente por el equipo del proyecto.'
+        });
+        setVaultUnlocked(false);
+        try { await window.theravadaAPI?.vaultRevoke?.(); } catch (_) {}
+        return;
+      }
+
+      setAccessLock({ blocked: false, reason: '', isGlobalPause: false });
+      if (globalMetaState?.corpusKeyHex && window.theravadaAPI?.vaultAuthorize) {
+        try {
+          const authRes = await window.theravadaAPI.vaultAuthorize({
+            keyHex: globalMetaState.corpusKeyHex,
+            graceDays: globalMetaState.offlineGraceDays ?? 14
+          });
+          if (authRes?.unlocked) setVaultUnlocked(true);
+        } catch (_) {}
+      }
+    };
+
+    const unsubUser = subscribeMyAccessStatus(firebaseUser.uid, (st) => {
+      userBlockedState = st || { blocked: false, reason: '' };
+      evaluateAccess();
+    });
+
+    const unsubMeta = subscribeAppAccessMeta(
+      (meta) => {
+        globalMetaState = meta;
+        evaluateAccess();
+      },
+      () => {
+        if (!isAdmin) {
+          userBlockedState = {
+            blocked: true,
+            reason: userBlockedState.reason || 'Tu acceso a esta versión Beta fue revocado.'
+          };
+          evaluateAccess();
+        }
+      }
+    );
+
+    return () => {
+      unsubUser();
+      unsubMeta();
+    };
+  }, [firebaseUser?.uid, firebaseUser?.email, firebaseUser?.isAnonymous]);
+
   // Lazy-load 100% offline Bhikkhu Sujato English + Root Pāli corpus (152 suttas, CC0) on demand
   useEffect(() => {
     if (
+      vaultUnlocked &&
       (lang === 'en' || readingLang === 'en' || readingLang === 'pt' || readingLang === 'zh' || readingLang === 'parallel' || suttaTranslatorOpen || selectionStudyPopup || corpusBatchModal.open || view === 'translate') &&
       !enSuttasMap &&
       !enLoading
     ) {
       setEnLoading(true);
-      fetch('./data/suttas_en_sujato.json')
-        .then((r) => r.json())
-        .then((d) => { setEnSuttasMap(d); setEnLoading(false); })
+      loadProtectedJson('suttas_en_sujato.json')
+        .then((d) => { if (d) setEnSuttasMap(d); setEnLoading(false); })
         .catch(() => setEnLoading(false));
     }
-  }, [lang, readingLang, suttaTranslatorOpen, selectionStudyPopup, corpusBatchModal.open, view, enSuttasMap, enLoading]);
+  }, [vaultUnlocked, lang, readingLang, suttaTranslatorOpen, selectionStudyPopup, corpusBatchModal.open, view, enSuttasMap, enLoading]);
 
   // Lazy-load Multilingual Translation Reference DB when needed
   useEffect(() => {
     if (
+      vaultUnlocked &&
       (view === 'translate' || view === 'glossary' || view === 'info' || suttaTranslatorOpen || selectionStudyPopup || corpusBatchModal.open) &&
       !translationRefDb &&
       !translationRefLoading
     ) {
       setTranslationRefLoading(true);
-      fetch('./data/translation_ref_db.json')
-        .then((r) => r.json())
-        .then((d) => { setTranslationRefDb(d); setTranslationRefLoading(false); })
+      loadProtectedJson('translation_ref_db.json')
+        .then((d) => { if (d) setTranslationRefDb(d); setTranslationRefLoading(false); })
         .catch(() => setTranslationRefLoading(false));
     }
-  }, [view, suttaTranslatorOpen, selectionStudyPopup, corpusBatchModal.open, translationRefDb, translationRefLoading]);
+  }, [vaultUnlocked, view, suttaTranslatorOpen, selectionStudyPopup, corpusBatchModal.open, translationRefDb, translationRefLoading]);
 
-  // Load offline PT & ZH translated corpora (merges bundled public/data/suttas_pt|zh.json + persistent Electron userData/corpora)
+  // Load offline PT & ZH translated corpora (merges encrypted vault + persistent Electron userData/corpora)
   useEffect(() => {
+    if (!vaultUnlocked) return;
     let cancelled = false;
     async function loadOfflineCorpora() {
       for (const code of ['pt', 'zh']) {
         let merged = {};
         try {
-          const r = await fetch(`./data/suttas_${code}.json`);
-          if (r.ok) {
-            const bundled = await r.json();
-            if (bundled && typeof bundled === 'object') merged = { ...bundled };
-          }
+          const bundled = await loadProtectedJson(`suttas_${code}.json`);
+          if (bundled && typeof bundled === 'object') merged = { ...bundled };
         } catch (_) {}
         try {
           if (window.theravadaAPI?.loadLocalCorpus) {
@@ -401,7 +496,7 @@ export default function App() {
     }
     loadOfflineCorpora();
     return () => { cancelled = true; };
-  }, []);
+  }, [vaultUnlocked]);
 
   const handleUpdateTranslatedCorpus = (langKey, nextObj) => {
     if (langKey === 'zh') setZhCorpus(nextObj);
@@ -442,11 +537,11 @@ export default function App() {
 
   // Load Bhikkhu Bodhi BAUS Chuang Yen YouTube videos + Bodhi Monastery MP3s + inline paragraph timestamps
   useEffect(() => {
-    fetch('./data/bodhi_media.json')
-      .then((r) => r.json())
-      .then((d) => setBodhiMedia(d))
+    if (!vaultUnlocked) return;
+    loadProtectedJson('bodhi_media.json')
+      .then((d) => { if (d) setBodhiMedia(d); })
       .catch(() => {});
-  }, []);
+  }, [vaultUnlocked]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -1566,6 +1661,31 @@ export default function App() {
   const speakingItemId = audioOpen ? audioSession.items[audioIndex]?.id : null;
   const suttaIllustration = SUTTA_ILLUSTRATIONS[activeSutta?.num];
   const chapterIllustration = CHAPTER_ILLUSTRATIONS[activeChapter?.num];
+
+  if (accessLock.blocked) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', padding: 24 }}>
+        <div className="card" style={{ maxWidth: 460, width: '100%', textAlign: 'center', padding: '28px 26px', borderTop: '4px solid #a6342a' }}>
+          <img
+            src="./illustrations/app_icon.jpg"
+            alt="Majjhima Nikāya"
+            style={{ width: 58, height: 58, borderRadius: 14, border: '2px solid var(--gold)', marginBottom: 12 }}
+          />
+          <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 22, margin: '0 0 8px', color: 'var(--ink)' }}>
+            {accessLock.isGlobalPause
+              ? (lang === 'en' ? 'Beta Temporarily Paused' : 'Beta pausada temporalmente')
+              : (lang === 'en' ? 'Access Restricted' : 'Acceso restringido')}
+          </h2>
+          <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.55, margin: '0 0 18px' }}>
+            {accessLock.reason}
+          </p>
+          <div style={{ fontSize: 12, color: 'var(--ink-subtle)', borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+            Majjhima Nikāya Enciclopedia · matuflorido@gmail.com
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">

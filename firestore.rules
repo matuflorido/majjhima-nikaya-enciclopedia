@@ -72,6 +72,26 @@ rules_version = '2';
 // Document: meta/content
 // Access: Public read (explicitly requested for content version/metadata), all client writes denied
 //
+// Document: meta/app_access
+// Access: Authenticated non-blocked users & verified admin get-only (delivers global Beta status
+//         and AES-256 corpus decryption key); list/delete denied; verified admin create/update only
+// Fields:
+//   - betaPaused: bool (required) - Global kill switch pausing Beta access
+//   - pauseMessage: string | null (optional, size 0..600) - Optional message shown while paused
+//   - offlineGraceDays: int (required, 0..90) - Offline cache validity window in days
+//   - corpusKeyHex: string (required, size 64..64, hex) - 64-char hex AES-256 key for bundled .enc datasets
+//   - updatedBy: string | null (optional, size 0..200) - Admin identifier who last updated the config
+//   - updatedAt: timestamp (required) - Last update timestamp
+//
+// Collection: access_control
+// Document ID: {uid} (matches Firebase Auth UID)
+// Access: Owner or verified admin get; verified admin list/create/update/delete
+// Fields:
+//   - blocked: bool (required) - Whether this UID is blocked from accessing the app & decryption key
+//   - reason: string | null (optional, size 0..400) - Optional reason shown to the blocked user
+//   - blockedBy: string | null (optional, size 0..200) - Optional admin identifier
+//   - updatedAt: timestamp (required) - Last update timestamp
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -101,16 +121,21 @@ service cloud.firestore {
         request.auth.token.get('email_verified', false) == true;
     }
 
+    // Check if the authenticated caller is NOT blocked in access_control/{uid}.
+    // Verified admins always bypass block checks.
+    function isNotBlocked() {
+      return isAdmin() || (
+        isAuthenticated() && (
+          !exists(/databases/$(database)/documents/access_control/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/access_control/$(request.auth.uid)).data.get('blocked', false) != true
+        )
+      );
+    }
+
     // Verify uid field on create matches authenticated caller
     function uidUnchanged() {
       return !('uid' in request.resource.data) ||
         request.resource.data.uid == request.auth.uid;
-    }
-
-    // Verify uid field cannot be modified on update
-    function uidNotModified() {
-      return !('uid' in request.resource.data) ||
-        request.resource.data.uid == resource.data.uid;
     }
 
     // Validate that the resulting document contains only the allowed fields
@@ -315,59 +340,116 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAccessControl(data) {
+      return hasOnlyAllowedFields([
+          'blocked',
+          'reason',
+          'blockedBy',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(['blocked', 'updatedAt']) &&
+        data.blocked is bool &&
+        isOptionalNullableString(data, 'reason', 0, 400) &&
+        isOptionalNullableString(data, 'blockedBy', 0, 200) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppAccess(data) {
+      return hasOnlyAllowedFields([
+          'betaPaused',
+          'pauseMessage',
+          'offlineGraceDays',
+          'corpusKeyHex',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        hasRequiredFields([
+          'betaPaused',
+          'offlineGraceDays',
+          'corpusKeyHex',
+          'updatedAt'
+        ]) &&
+        data.betaPaused is bool &&
+        isOptionalNullableString(data, 'pauseMessage', 0, 600) &&
+        isValidInt(data.offlineGraceDays, 0, 90) &&
+        isValidString(data.corpusKeyHex, 64, 64) &&
+        data.corpusKeyHex.matches('^[0-9a-fA-F]{64}$') &&
+        isOptionalNullableString(data, 'updatedBy', 0, 200) &&
+        data.updatedAt is timestamp;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
 
-    // User profile & reading progress (owner read/write; verified admin read-only)
+    // User profile & reading progress (owner read; non-blocked owner write; verified admin read-only)
     match /users/{uid} {
       allow read: if isOwner(uid) || isAdmin();
-      allow create: if isOwner(uid) && isValidUser(request.resource.data);
+      allow create: if isOwner(uid) && isNotBlocked() && isValidUser(request.resource.data);
       allow update: if isOwner(uid) &&
+        isNotBlocked() &&
         isValidUser(request.resource.data) &&
         isImmutableOnceSet('createdAt');
-      allow delete: if isOwner(uid);
+      allow delete: if isOwner(uid) && isNotBlocked();
 
       // User bookmarks (suttas, paragraphs, chapters)
       match /favorites/{favId} {
         allow read: if isOwner(uid) || isAdmin();
-        allow create: if isOwner(uid) && isValidFavorite(request.resource.data);
-        allow update: if isOwner(uid) && isValidFavorite(request.resource.data);
-        allow delete: if isOwner(uid);
+        allow create: if isOwner(uid) && isNotBlocked() && isValidFavorite(request.resource.data);
+        allow update: if isOwner(uid) && isNotBlocked() && isValidFavorite(request.resource.data);
+        allow delete: if isOwner(uid) && isNotBlocked();
       }
 
       // User personal study notes
       match /notes/{noteId} {
         allow read: if isOwner(uid) || isAdmin();
-        allow create: if isOwner(uid) && isValidNote(request.resource.data);
+        allow create: if isOwner(uid) && isNotBlocked() && isValidNote(request.resource.data);
         allow update: if isOwner(uid) &&
+          isNotBlocked() &&
           isValidNote(request.resource.data) &&
           areImmutableFieldsUnchanged(['createdAt']);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isNotBlocked();
       }
 
       // User text highlights & inline annotations
       match /highlights/{hlId} {
         allow read: if isOwner(uid) || isAdmin();
-        allow create: if isOwner(uid) && isValidHighlight(request.resource.data);
+        allow create: if isOwner(uid) && isNotBlocked() && isValidHighlight(request.resource.data);
         allow update: if isOwner(uid) &&
+          isNotBlocked() &&
           isValidHighlight(request.resource.data) &&
           areImmutableFieldsUnchanged(['createdAt']);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isNotBlocked();
       }
     }
 
-    // User feedback & bug/translation reports (write-once by authenticated user; verified admin read-only)
+    // User feedback & bug/translation reports (write-once by non-blocked authenticated user; verified admin read-only)
     match /feedback/{docId} {
       allow read: if isAdmin();
-      allow create: if isAuthenticated() && isValidFeedback(request.resource.data);
+      allow create: if isNotBlocked() && isValidFeedback(request.resource.data);
       allow update, delete: if false;
+    }
+
+    // Admin-managed per-UID remote access blocklist
+    match /access_control/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidAccessControl(request.resource.data);
+      allow delete: if isAdmin();
     }
 
     // Public content metadata document (read-only for clients; updated only via Admin SDK)
     match /meta/content {
       allow read: if true;
       allow write: if false;
+    }
+
+    // Remote Beta access configuration & AES-256 corpus decryption key
+    match /meta/app_access {
+      allow get: if isAdmin() || isNotBlocked();
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidAppAccess(request.resource.data);
+      allow delete: if false;
     }
 
     // Explicit default deny for all other documents and subcollections

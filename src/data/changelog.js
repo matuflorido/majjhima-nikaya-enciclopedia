@@ -10,6 +10,43 @@ export function pickChangelogField(obj, baseKey, lang = 'en') {
 
 export const CHANGELOG = [
   {
+    version: '2.6.0-beta.9',
+    date: '2026-12-27',
+    headlineEs: 'Subtítulos Calibrados en 4 Idiomas para las Clases de Ven. Bhikkhu Bodhi + Lector Interactivo y Bóveda Protegida',
+    headlineEn: '4-Language Calibrated Subtitles for Ven. Bhikkhu Bodhi’s Lectures + Click-to-Seek Transcript & Protected Vault',
+    headlinePt: 'Legendas Calibradas em 4 Idiomas para as Aulas de Ven. Bhikkhu Bodhi + Transcrição Interativa e Cofre Protegido',
+    headlineZh: '菩提比丘講經影片四語精校字幕（ES・PT・繁體中文・巴利英文）+ 互動逐字稿與加密安全庫',
+    items: [
+      {
+        icon: 'masters',
+        titleEs: 'Barra de Subtítulos Calibrados en vivo (ES · PT · 中文 · EN Pāli · Dual) debajo de los videos',
+        titleEn: 'Live Synced Calibrated Subtitle Bar (ES · PT · 中文 · EN Pāli · Dual) Under Every Lecture',
+        titlePt: 'Barra de Legendas Calibradas ao vivo (ES · PT · 中文 · EN Pāli · Dual) abaixo dos vídeos',
+        titleZh: '影片下方即時同步精校字幕列（西語・葡語・繁體中文・巴利校正英文・雙語）',
+        descEs: 'Reemplaza la traducción automática imprecisa de YouTube por subtítulos calibrados al estilo y glosario Pāli del Ven. Bhikkhu Bodhi. Incluye transcripción completa con buscador interno: hacé clic en cualquier frase para saltar al segundo exacto del video. Nuevas charlas se cargan solas en vivo sin volver a actualizar la app.',
+        descEn: 'Replaces YouTube’s rough auto-captions with doctrinally calibrated subtitles anchored to Ven. Bhikkhu Bodhi’s Pāli terminology. Includes a searchable full-lecture transcript—click any line to jump straight to that moment. Newly processed lectures stream in automatically without requiring an app update.',
+        descPt: 'Substitui as legendas automáticas do YouTube por legendas calibradas com o glossário Pāli de Ven. Bhikkhu Bodhi. Inclui transcrição completa com busca: clique em qualquer trecho para ir direto ao segundo exato do vídeo. Novas aulas chegam automaticamente sem precisar reinstalar.',
+        descZh: '以符合菩提比丘巴利詞彙與阿含經術語的精校字幕取代 YouTube 不精準的自動翻譯，附可全文搜尋的互動逐字稿——點擊任一句即可跳轉至影片對應秒數，後續新完成的講經字幕會自動線上載入。',
+        actionLabelEs: 'Probar en MN 1',
+        actionLabelEn: 'Try in MN 1',
+        actionLabelPt: 'Testar no MN 1',
+        actionLabelZh: '前往中部第 1 經體驗',
+        action: { type: 'sutta', mn: 1 }
+      },
+      {
+        icon: 'sparkles',
+        titleEs: 'Protección de Contenidos y Datos Privados (Bóveda Cifrada AES-256 + Acceso Protegido)',
+        titleEn: 'Content & Data Protection (AES-256 Encrypted Local Vault + Secure Access)',
+        titlePt: 'Proteção de Conteúdo e Dados Privados (Cofre Local Criptografado AES-256)',
+        titleZh: '經典資料庫與個人筆記安全升級（AES-256 本機加密保護庫）',
+        descEs: 'El corpus completo de los 152 suttas en 4 idiomas ahora se guarda en una bóveda cifrada local (más liviana y segura) con caché offline automática y conservación íntegra de tu perfil, subrayados y notas.',
+        descEn: 'All 152 suttas across 4 languages are now stored in a compact AES-256 encrypted local vault with seamless offline access while preserving your existing profile, highlights, and margin notes.',
+        descPt: 'O corpus completo dos 152 suttas nos 4 idiomas agora fica protegido em um cofre local criptografado AES-256 (mais leve e seguro), preservando integralmente seu perfil, destaques e notas.',
+        descZh: '四語全 152 部經典改以輕量安全的 AES-256 本機加密庫儲存，支援離線順暢閱讀並完整保留您原有的個人檔案、畫線與研讀筆記。'
+      }
+    ]
+  },
+  {
     version: '2.6.0-beta.8',
     date: '2026-12-27',
     headlineEs: 'Los 4 Idiomas 100 % Completos (152/152 en EN · ES · PT · 繁體中文) + Mejorador de Voz en Clases y Video 16:9',

@@ -1405,6 +1405,15 @@ app.whenReady().then(() => {
         callback({ requestHeaders: headers });
       }
     );
+    // Allow Web Audio API voice enhancement (EQ + compressor + gain boost) on Bodhi Monastery MP3 streams
+    session.defaultSession.webRequest.onHeadersReceived(
+      { urls: ['*://media.bodhimonastery.org/*'] },
+      (details, callback) => {
+        const responseHeaders = { ...(details.responseHeaders || {}) };
+        responseHeaders['Access-Control-Allow-Origin'] = ['*'];
+        callback({ responseHeaders });
+      }
+    );
   } catch (_) {}
 
   createWindow();

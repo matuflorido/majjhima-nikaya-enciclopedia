@@ -6,6 +6,7 @@ import {
   createUserWithEmailAndPassword,
   updateProfile,
   sendPasswordResetEmail,
+  sendEmailVerification,
   signInAnonymously,
   EmailAuthProvider,
   linkWithCredential,
@@ -21,11 +22,22 @@ import {
   setDoc,
   addDoc,
   deleteDoc,
+  getDocs,
   onSnapshot,
   query,
   orderBy,
   serverTimestamp
 } from 'firebase/firestore';
+
+export const ADMIN_EMAIL = 'matuflorido@gmail.com';
+
+export function isAdminUser(user) {
+  return Boolean(
+    user &&
+    !user.isAnonymous &&
+    String(user.email || '').trim().toLowerCase() === ADMIN_EMAIL
+  );
+}
 
 // Public Firebase Web App config (safe to bundle in client apps; security is enforced by firestore.rules)
 export const FIREBASE_CONFIG = {
@@ -86,7 +98,7 @@ export async function registerEmail(email, password, displayName = '') {
   return cred.user;
 }
 
-export async function signInGuest(customName = 'Estudiante') {
+export async function signInGuest(customName = 'Estudiante', meta = {}) {
   const { auth } = ensureFirebase();
   const cleanName = String(customName || 'Estudiante').trim().slice(0, 120) || 'Estudiante';
   let user = auth.currentUser;
@@ -97,7 +109,7 @@ export async function signInGuest(customName = 'Estudiante') {
   try {
     await updateProfile(user, { displayName: cleanName });
   } catch (_) {}
-  await touchProfile(user, cleanName);
+  await touchProfile(user, cleanName, meta);
   return user;
 }
 
@@ -144,16 +156,91 @@ export async function logoutUser() {
   await signOut(auth);
 }
 
-export async function touchProfile(user, fallbackName = '') {
+export async function touchProfile(user, fallbackName = '', meta = {}) {
   if (!user?.uid) return;
   const { db } = ensureFirebase();
   const ref = doc(db, 'users', user.uid);
   const payload = {
     displayName: String(user.displayName || fallbackName || 'Estudiante').slice(0, 120),
     email: user.email ? String(user.email).slice(0, 200) : null,
+    isAnonymous: Boolean(user.isAnonymous),
     updatedAt: serverTimestamp()
   };
+  if (meta?.appVersion) payload.appVersion = String(meta.appVersion).slice(0, 40);
+  if (meta?.platform) payload.platform = String(meta.platform).slice(0, 40);
+  if (meta?.locale) payload.locale = String(meta.locale).slice(0, 32);
   await setDoc(ref, payload, { merge: true });
+}
+
+// ============ ADMIN-ONLY BETA TELEMETRY QUERIES (Enforced by firestore.rules) ============
+export async function sendAdminEmailVerification() {
+  const { auth } = ensureFirebase();
+  if (!auth.currentUser) throw new Error('No hay sesión activa.');
+  await sendEmailVerification(auth.currentUser);
+}
+
+export async function fetchAllBetaUsersAdmin() {
+  const { auth, db } = ensureFirebase();
+  if (auth.currentUser) {
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+    } catch (_) {}
+  }
+  const q = query(collection(db, 'users'), orderBy('updatedAt', 'desc'));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => {
+    const data = d.data() || {};
+    return {
+      uid: d.id,
+      displayName: data.displayName || 'Estudiante',
+      email: data.email || null,
+      isAnonymous: Boolean(data.isAnonymous),
+      appVersion: data.appVersion || null,
+      platform: data.platform || null,
+      locale: data.locale || null,
+      lastSuttaNum: data.lastSuttaNum || null,
+      lastChapterNum: data.lastChapterNum || null,
+      updatedAtMs: data.updatedAt?.toMillis?.() || 0
+    };
+  });
+}
+
+export async function fetchUserStudyBundleAdmin(targetUid) {
+  const { db } = ensureFirebase();
+  const [hlSnap, noteSnap, favSnap] = await Promise.all([
+    getDocs(query(collection(db, 'users', targetUid, 'highlights'), orderBy('updatedAt', 'desc'))),
+    getDocs(query(collection(db, 'users', targetUid, 'notes'), orderBy('updatedAt', 'desc'))),
+    getDocs(query(collection(db, 'users', targetUid, 'favorites'), orderBy('createdAt', 'desc')))
+  ]);
+  return {
+    highlights: hlSnap.docs.map((d) => ({
+      id: d.id,
+      ...d.data(),
+      updatedAtMs: d.data().updatedAt?.toMillis?.() || 0
+    })),
+    notes: noteSnap.docs.map((d) => ({
+      id: d.id,
+      ...d.data(),
+      updatedAtMs: d.data().updatedAt?.toMillis?.() || 0
+    })),
+    favorites: favSnap.docs.map((d) => ({
+      id: d.id,
+      ...d.data(),
+      createdAtMs: d.data().createdAt?.toMillis?.() || 0
+    }))
+  };
+}
+
+export async function fetchAllFeedbackAdmin() {
+  const { db } = ensureFirebase();
+  const q = query(collection(db, 'feedback'), orderBy('createdAt', 'desc'));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({
+    id: d.id,
+    ...d.data(),
+    createdAtMs: d.data().createdAt?.toMillis?.() || 0
+  }));
 }
 
 export async function saveLastReadingPosition(user, { lastSuttaNum, lastChapterNum }) {
@@ -275,10 +362,11 @@ export function subscribeHighlightsCloud(uid, onData, onErr) {
 
 export async function addHighlightCloud(uid, { mn, label, lang = 'es', suttaTitle, quote, color = 'gold', note = null }) {
   const { db } = ensureFirebase();
+  const validLang = ['es', 'en', 'pt', 'zh'].includes(lang) ? lang : 'es';
   const ref = await addDoc(collection(db, 'users', uid, 'highlights'), {
     mn: Number(mn),
     label: String(label || '1').slice(0, 40),
-    lang: lang === 'en' ? 'en' : 'es',
+    lang: validLang,
     suttaTitle: String(suttaTitle || `MN ${mn}`).slice(0, 220),
     quote: String(quote || '').trim().slice(0, 2000),
     color: ['gold', 'sage', 'rose', 'sky'].includes(color) ? color : 'gold',
@@ -291,11 +379,12 @@ export async function addHighlightCloud(uid, { mn, label, lang = 'es', suttaTitl
 
 export async function updateHighlightCloud(uid, hlId, { mn, label, lang = 'es', suttaTitle, quote, color = 'gold', note = null, createdAt }) {
   const { db } = ensureFirebase();
+  const validLang = ['es', 'en', 'pt', 'zh'].includes(lang) ? lang : 'es';
   const ref = doc(db, 'users', uid, 'highlights', hlId);
   const payload = {
     mn: Number(mn),
     label: String(label || '1').slice(0, 40),
-    lang: lang === 'en' ? 'en' : 'es',
+    lang: validLang,
     suttaTitle: String(suttaTitle || `MN ${mn}`).slice(0, 220),
     quote: String(quote || '').trim().slice(0, 2000),
     color: ['gold', 'sage', 'rose', 'sky'].includes(color) ? color : 'gold',

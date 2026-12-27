@@ -24,7 +24,12 @@ export default function MediaLectureModal({
   const [activeParaLabel, setActiveParaLabel] = useState(session?.paraLabel || '');
   const [activeAudioUrl, setActiveAudioUrl] = useState(session?.audioUrl || '');
   const [playbackRate, setPlaybackRate] = useState(1.0);
+  const [enableCaptions, setEnableCaptions] = useState(true);
+  const [voiceEnhance, setVoiceEnhance] = useState(true);
+  const [volumeBoost, setVolumeBoost] = useState(1.35); // 1.0 | 1.35 | 1.8
   const audioRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const dspRef = useRef(null); // { hp, presence, deHiss, comp, gain }
 
   useEffect(() => {
     if (!session) return;
@@ -56,6 +61,75 @@ export default function MediaLectureModal({
     }
   }, [playbackRate, activeAudioUrl]);
 
+  // Attach real-time Web Audio API Voice Enhancer (High-Pass + Vocal Presence EQ + De-Hiss + Compressor + Boost) to Bodhi Monastery MP3s
+  useEffect(() => {
+    if (activeKind !== 'audio' || !activeAudioUrl || !audioRef.current) return;
+    let ctx = audioCtxRef.current;
+    try {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = new AC();
+        audioCtxRef.current = ctx;
+      }
+      const el = audioRef.current;
+      if (!el._mnAudioSourceNode) {
+        const src = ctx.createMediaElementSource(el);
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 95;
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = 2800;
+        presence.Q.value = 1.1;
+        presence.gain.value = 5.0;
+
+        const deHiss = ctx.createBiquadFilter();
+        deHiss.type = 'highshelf';
+        deHiss.frequency.value = 7500;
+        deHiss.gain.value = -4.5;
+
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -24;
+        comp.knee.value = 18;
+        comp.ratio.value = 4;
+        comp.attack.value = 0.008;
+        comp.release.value = 0.22;
+
+        const gain = ctx.createGain();
+        gain.gain.value = 1.35;
+
+        src.connect(hp);
+        hp.connect(presence);
+        presence.connect(deHiss);
+        deHiss.connect(comp);
+        comp.connect(gain);
+        gain.connect(ctx.destination);
+
+        el._mnAudioSourceNode = src;
+        dspRef.current = { hp, presence, deHiss, comp, gain };
+      }
+      const onPlay = () => {
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      };
+      el.addEventListener('play', onPlay);
+      return () => el.removeEventListener('play', onPlay);
+    } catch (_) {
+      // Safe fallback to native browser <audio> output
+    }
+  }, [activeKind, activeAudioUrl]);
+
+  useEffect(() => {
+    const dsp = dspRef.current;
+    if (!dsp) return;
+    dsp.hp.frequency.value = voiceEnhance ? 95 : 10;
+    dsp.presence.gain.value = voiceEnhance ? 5.0 : 0;
+    dsp.deHiss.gain.value = voiceEnhance ? -4.5 : 0;
+    dsp.comp.ratio.value = voiceEnhance ? 4 : 1;
+    dsp.gain.gain.value = voiceEnhance ? volumeBoost : 1.0;
+  }, [voiceEnhance, volumeBoost, activeAudioUrl]);
+
   if (!session) return null;
 
   const isEn = lang === 'en';
@@ -71,7 +145,7 @@ export default function MediaLectureModal({
   };
 
   const ytEmbedUrl = activeVideoId
-    ? `https://www.youtube-nocookie.com/embed/${activeVideoId}?start=${Math.max(0, Math.floor(startSec || 0))}&autoplay=1&rel=0&modestbranding=1`
+    ? `https://www.youtube.com/embed/${activeVideoId}?start=${Math.max(0, Math.floor(startSec || 0))}&autoplay=1&rel=0&modestbranding=1&playsinline=1${enableCaptions ? '&cc_load_policy=1&cc_lang_pref=en' : ''}`
     : '';
   const ytWatchUrl = activeVideoId
     ? `https://www.youtube.com/watch?v=${activeVideoId}${startSec > 0 ? `&t=${Math.floor(startSec)}s` : ''}`
@@ -147,10 +221,10 @@ export default function MediaLectureModal({
 
           {/* MAIN PLAYER STAGE */}
           {activeKind === 'video' && activeVideoId ? (
-            <div>
+            <div style={{ flexShrink: 0 }}>
               <div className="media-yt-frame-wrap">
                 <iframe
-                  key={`${activeVideoId}-${startSec}`}
+                  key={`${activeVideoId}-${startSec}-${enableCaptions ? 'cc' : 'nocc'}`}
                   src={ytEmbedUrl}
                   title={activeTitle || `MN ${session.mn} Bhikkhu Bodhi`}
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -173,13 +247,39 @@ export default function MediaLectureModal({
                 <span style={{ fontSize: 11.5, color: 'var(--ink-subtle)' }}>
                   Canal oficial: BAUS Chuang Yen Monastery · YouTube
                 </span>
-                <button className="btn" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => openExternal(ytWatchUrl)}>
-                  <ExternalLink size={12} /> {isEn ? 'Open in YouTube' : 'Abrir en YouTube'}
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    className={`chip ${enableCaptions ? 'active' : ''}`}
+                    style={{ fontSize: 11 }}
+                    onClick={() => setEnableCaptions((v) => !v)}
+                    title="Activar o desactivar subtítulos en inglés (CC) en el video de YouTube"
+                  >
+                    CC · Subtítulos EN
+                  </button>
+                  {audios.length > 0 && (
+                    <button
+                      className="btn"
+                      style={{ padding: '4px 9px', fontSize: 11.2 }}
+                      onClick={() => {
+                        setActiveKind('audio');
+                        if (!activeAudioUrl && audios[0]) {
+                          setActiveAudioUrl(audios[0].url);
+                          setActiveTitle(audios[0].title);
+                        }
+                      }}
+                      title="Cambiar a la grabación MP3 de Bodhi Monastery con Mejorador de Voz integrado"
+                    >
+                      <Headphones size={12} /> Audio MP3 con Mejorador de Voz
+                    </button>
+                  )}
+                  <button className="btn" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => openExternal(ytWatchUrl)}>
+                    <ExternalLink size={12} /> {isEn ? 'Open in YouTube' : 'Abrir en YouTube'}
+                  </button>
+                </div>
               </div>
             </div>
           ) : activeKind === 'audio' && activeAudioUrl ? (
-            <div className="card" style={{ background: 'var(--bg-soft)', padding: '16px 18px' }}>
+            <div className="card" style={{ background: 'var(--bg-soft)', padding: '16px 18px', flexShrink: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Volume2 size={18} color="var(--accent)" />
@@ -205,9 +305,41 @@ export default function MediaLectureModal({
                 </div>
               </div>
 
+              {/* Real-time Web Audio Voice Enhancer Bar */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 10, padding: '7px 10px', borderRadius: 8, background: 'var(--bg-elev)', border: '1px solid var(--border)' }}>
+                <button
+                  type="button"
+                  className={`chip ${voiceEnhance ? 'active' : ''}`}
+                  style={{ fontSize: 11.2 }}
+                  onClick={() => setVoiceEnhance((v) => !v)}
+                >
+                  <Sparkles size={11} /> Mejorador de Voz (EQ + Nivelador): {voiceEnhance ? 'ACTIVO' : 'OFF'}
+                </button>
+                {voiceEnhance && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
+                    <span style={{ color: 'var(--ink-subtle)' }}>Volumen:</span>
+                    {[
+                      { v: 1.0, lbl: '100%' },
+                      { v: 1.35, lbl: '135%' },
+                      { v: 1.85, lbl: '185%' }
+                    ].map((b) => (
+                      <button
+                        key={b.v}
+                        type="button"
+                        className={`chip ${volumeBoost === b.v ? 'active' : ''}`}
+                        style={{ fontSize: 10.5, padding: '2px 6px' }}
+                        onClick={() => setVolumeBoost(b.v)}
+                      >
+                        {b.lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <audio
                 ref={audioRef}
-                key={activeAudioUrl}
+                crossOrigin="anonymous"
                 controls
                 autoPlay
                 src={activeAudioUrl}

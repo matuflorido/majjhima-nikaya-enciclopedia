@@ -2625,10 +2625,16 @@ mark {
   border-top: none;
 }
 
+.media-lecture-modal .modal-body > * {
+  flex-shrink: 0;
+}
+
 .media-yt-frame-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  height: 0;
+  padding-bottom: 56.25%;
+  flex-shrink: 0;
   border-radius: 10px;
   overflow: hidden;
   background: #0D1110;

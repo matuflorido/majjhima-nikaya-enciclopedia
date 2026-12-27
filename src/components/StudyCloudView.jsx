@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import {
   Bookmark, StickyNote, Cloud, CloudOff, LogIn, LogOut, UserPlus,
   Trash2, Edit3, Save, X, Send, CheckCircle2, AlertCircle, BookOpen,
-  Layers, Search, Sparkles, Highlighter, Download, User
+  Layers, Search, Sparkles, Highlighter, Download, User, ShieldCheck
 } from 'lucide-react';
 import {
+  isAdminUser,
   signInEmail,
   upgradeAccountWithEmail,
   resetPassword,
@@ -13,6 +14,7 @@ import {
   friendlyFirebaseError
 } from '../services/firebaseClient';
 import { HIGHLIGHT_COLORS } from './BookAnnotations';
+import BetaAdminDashboard from './BetaAdminDashboard';
 
 export default function StudyCloudView({
   user,
@@ -69,6 +71,7 @@ export default function StudyCloudView({
 
   const hasEmailAccount = Boolean(user && !user.isAnonymous);
   const isCloudSynced = Boolean(user?.uid);
+  const isAdmin = isAdminUser(user);
 
   const filteredHighlights = highlights.filter((h) => {
     if (colorFilter !== 'all' && (h.color || 'gold') !== colorFilter) return false;
@@ -318,9 +321,19 @@ export default function StudyCloudView({
             <button className={`btn ${tab === 'account' ? 'btn-primary' : ''}`} onClick={() => setTab('account')}>
               <Cloud size={14} /> {lang === 'en' ? 'Account & Inbox' : 'Cuenta y Buzón'}
             </button>
+            {isAdmin && (
+              <button
+                className={`btn ${tab === 'admin' ? 'btn-primary' : ''}`}
+                style={tab !== 'admin' ? { borderColor: 'var(--gold)', color: 'var(--gold)' } : undefined}
+                onClick={() => setTab('admin')}
+                title="Panel exclusivo de administrador (solo visible para tu cuenta)"
+              >
+                <ShieldCheck size={14} /> Seguimiento Beta (Admin)
+              </button>
+            )}
           </div>
 
-          {tab !== 'account' && (
+          {tab !== 'account' && tab !== 'admin' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--bg-elev)', border: '1px solid var(--border)', borderRadius: 8, padding: '5px 10px', minWidth: 230 }}>
               <Search size={13} color="var(--ink-subtle)" />
               <input
@@ -809,6 +822,11 @@ export default function StudyCloudView({
               </form>
             </div>
           </div>
+        )}
+
+        {/* TAB 5: EXCLUSIVE ADMIN BETA TELEMETRY (ONLY matuflorido@gmail.com) */}
+        {tab === 'admin' && isAdmin && (
+          <BetaAdminDashboard user={user} onOpenSutta={onOpenSutta} />
         )}
       </div>
     </div>

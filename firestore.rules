@@ -6,17 +6,22 @@ rules_version = '2';
 //
 // Collection: users
 // Document ID: {uid} (matches Firebase Auth UID)
-// Access: Owner-only read, create, update, delete (contains PII: email)
+// Access: Owner read/create/update/delete; verified admin read-only (contains PII: email)
 // Fields:
 //   - displayName: string (optional, size 0..120) - User display name
 //   - email: string | null (optional, size 0..200) - User email address (PII)
 //   - lastSuttaNum: int (optional, 1..152) - Last read sutta number (MN 1..152)
 //   - lastChapterNum: int (optional, 1..19) - Last read thematic chapter (1..19)
+//   - appVersion: string | null (optional, size 0..40) - Installed client app version
+//   - platform: string | null (optional, size 0..40) - Client platform (e.g. 'darwin', 'win32', 'web')
+//   - locale: string | null (optional, size 0..32) - Client UI locale (e.g. 'en', 'es', 'pt', 'zh')
+//   - isAnonymous: bool (optional) - Telemetry flag indicating anonymous/guest session
+//   - createdAt: timestamp (optional, immutable once set) - First profile creation timestamp
 //   - updatedAt: timestamp (required) - Last update server timestamp
 //
 // Collection: users/{uid}/favorites
 // Document ID: {favId}
-// Access: Owner-only read, create, update, delete
+// Access: Owner read/create/update/delete; verified admin read-only
 // Fields:
 //   - kind: string (required, enum: ['sutta', 'para', 'chapter']) - Bookmark type
 //   - title: string (required, size 1..220) - Display title of bookmarked item
@@ -28,7 +33,7 @@ rules_version = '2';
 //
 // Collection: users/{uid}/notes
 // Document ID: {noteId}
-// Access: Owner-only read, create, update, delete
+// Access: Owner read/create/update/delete; verified admin read-only
 // Fields:
 //   - mn: int (required, 1..152) - Associated sutta number
 //   - label: string | null (optional, size 0..40) - Optional paragraph label
@@ -39,11 +44,11 @@ rules_version = '2';
 //
 // Collection: users/{uid}/highlights
 // Document ID: {hlId}
-// Access: Owner-only read, create, update, delete
+// Access: Owner read/create/update/delete; verified admin read-only
 // Fields:
 //   - mn: int (required, 1..152) - Sutta number
 //   - label: string (required, size 1..40) - Paragraph section label (e.g. "14")
-//   - lang: string (required, enum: ['es', 'en']) - Language of highlighted passage
+//   - lang: string (required, enum: ['es', 'en', 'pt', 'zh']) - Language of highlighted passage
 //   - suttaTitle: string (required, size 1..220) - Display title of the sutta
 //   - quote: string (required, size 1..2000) - Highlighted exact phrase or word
 //   - color: string (required, enum: ['gold', 'sage', 'rose', 'sky']) - Highlighter color
@@ -53,7 +58,7 @@ rules_version = '2';
 //
 // Collection: feedback
 // Document ID: {docId}
-// Access: Authenticated create-only (uid == request.auth.uid); read, update, delete denied
+// Access: Authenticated create-only (uid == request.auth.uid); verified admin read-only; update/delete denied
 // Fields:
 //   - uid: string (required, must equal request.auth.uid) - Reporter UID
 //   - category: string (required, enum: ['correccion', 'traduccion', 'sugerencia', 'error'])
@@ -86,6 +91,16 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Check if the authenticated caller is the verified bootstrap administrator.
+    // Requires a non-anonymous sign-in provider and a verified email in Firebase Auth.
+    function isAdmin() {
+      return isAuthenticated() &&
+        'firebase' in request.auth.token &&
+        request.auth.token.firebase.get('sign_in_provider', '') != 'anonymous' &&
+        request.auth.token.get('email', '') == 'matuflorido@gmail.com' &&
+        request.auth.token.get('email_verified', false) == true;
+    }
+
     // Verify uid field on create matches authenticated caller
     function uidUnchanged() {
       return !('uid' in request.resource.data) ||
@@ -111,6 +126,12 @@ service cloud.firestore {
     // Validate that immutable fields were not modified, added, or removed on update
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate that an optional immutable field cannot be modified or removed once present
+    function isImmutableOnceSet(field) {
+      return !(field in resource.data) ||
+        (field in request.resource.data && request.resource.data[field] == resource.data[field]);
     }
 
     // Validate a required string within inclusive length bounds
@@ -153,6 +174,18 @@ service cloud.firestore {
         isValidInt(data[field], minVal, maxVal);
     }
 
+    // Validate an optional boolean (key absent or bool; null disallowed)
+    function isOptionalBool(data, field) {
+      return !(field in data) ||
+        data[field] is bool;
+    }
+
+    // Validate an optional timestamp (key absent or timestamp; null disallowed)
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) ||
+        data[field] is timestamp;
+    }
+
     // ===============================================================
     // Domain Validators (Used on BOTH create and update)
     // ===============================================================
@@ -163,6 +196,11 @@ service cloud.firestore {
           'email',
           'lastSuttaNum',
           'lastChapterNum',
+          'appVersion',
+          'platform',
+          'locale',
+          'isAnonymous',
+          'createdAt',
           'updatedAt'
         ]) &&
         hasRequiredFields(['updatedAt']) &&
@@ -170,6 +208,11 @@ service cloud.firestore {
         isOptionalNullableString(data, 'email', 0, 200) &&
         isOptionalInt(data, 'lastSuttaNum', 1, 152) &&
         isOptionalInt(data, 'lastChapterNum', 1, 19) &&
+        isOptionalNullableString(data, 'appVersion', 0, 40) &&
+        isOptionalNullableString(data, 'platform', 0, 40) &&
+        isOptionalNullableString(data, 'locale', 0, 32) &&
+        isOptionalBool(data, 'isAnonymous') &&
+        isOptionalTimestamp(data, 'createdAt') &&
         data.updatedAt is timestamp;
     }
 
@@ -237,7 +280,7 @@ service cloud.firestore {
         isValidInt(data.mn, 1, 152) &&
         isValidString(data.label, 1, 40) &&
         data.lang is string &&
-        data.lang in ['es', 'en'] &&
+        data.lang in ['es', 'en', 'pt', 'zh'] &&
         isValidString(data.suttaTitle, 1, 220) &&
         isValidString(data.quote, 1, 2000) &&
         data.color is string &&
@@ -276,16 +319,18 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // User profile & reading progress (strictly owner-only to protect PII)
+    // User profile & reading progress (owner read/write; verified admin read-only)
     match /users/{uid} {
-      allow read: if isOwner(uid);
+      allow read: if isOwner(uid) || isAdmin();
       allow create: if isOwner(uid) && isValidUser(request.resource.data);
-      allow update: if isOwner(uid) && isValidUser(request.resource.data);
+      allow update: if isOwner(uid) &&
+        isValidUser(request.resource.data) &&
+        isImmutableOnceSet('createdAt');
       allow delete: if isOwner(uid);
 
       // User bookmarks (suttas, paragraphs, chapters)
       match /favorites/{favId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) || isAdmin();
         allow create: if isOwner(uid) && isValidFavorite(request.resource.data);
         allow update: if isOwner(uid) && isValidFavorite(request.resource.data);
         allow delete: if isOwner(uid);
@@ -293,7 +338,7 @@ service cloud.firestore {
 
       // User personal study notes
       match /notes/{noteId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) || isAdmin();
         allow create: if isOwner(uid) && isValidNote(request.resource.data);
         allow update: if isOwner(uid) &&
           isValidNote(request.resource.data) &&
@@ -303,7 +348,7 @@ service cloud.firestore {
 
       // User text highlights & inline annotations
       match /highlights/{hlId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) || isAdmin();
         allow create: if isOwner(uid) && isValidHighlight(request.resource.data);
         allow update: if isOwner(uid) &&
           isValidHighlight(request.resource.data) &&
@@ -312,10 +357,11 @@ service cloud.firestore {
       }
     }
 
-    // User feedback & bug/translation reports (write-once by authenticated user; private)
+    // User feedback & bug/translation reports (write-once by authenticated user; verified admin read-only)
     match /feedback/{docId} {
+      allow read: if isAdmin();
       allow create: if isAuthenticated() && isValidFeedback(request.resource.data);
-      allow read, update, delete: if false;
+      allow update, delete: if false;
     }
 
     // Public content metadata document (read-only for clients; updated only via Admin SDK)

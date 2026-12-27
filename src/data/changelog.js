@@ -10,6 +10,59 @@ export function pickChangelogField(obj, baseKey, lang = 'en') {
 
 export const CHANGELOG = [
   {
+    version: '2.6.0-beta.8',
+    date: '2026-12-27',
+    headlineEs: 'Los 4 Idiomas 100 % Completos (152/152 en EN · ES · PT · 繁體中文) + Mejorador de Voz en Clases y Video 16:9',
+    headlineEn: 'All 4 Languages 100% Complete (152/152 in EN · ES · PT · 繁體中文) + Lecture Voice Enhancer & 16:9 Video Fix',
+    headlinePt: 'Todos os 4 Idiomas 100% Completos (152/152 em EN · ES · PT · 繁體中文) + Melhorador de Voz nas Aulas e Vídeo 16:9',
+    headlineZh: '四種語言 100% 完整收錄（EN・ES・PT・繁體中文各全 152 部經）+ 講經音檔人聲增強與 16:9 影音修復',
+    items: [
+      {
+        icon: 'languages',
+        titleEs: 'Chino Tradicional (繁體中文) 152/152 suttas completos (3.771/3.771 secciones — 100 % offline)',
+        titleEn: 'Traditional Chinese (繁體中文) 152/152 Suttas Complete (3,771/3,771 Sections — 100% Offline)',
+        titlePt: 'Chinês Tradicional (繁體中文) 152/152 suttas completos (3.771/3.771 seções — 100% offline)',
+        titleZh: '繁體中文全 152 部中部經典（3,771/3,771 段落 — 100% 離線完整收錄）',
+        descEs: 'Completados los últimos 55 suttas de Chino Tradicional con nuestro Traductor Calibrado (Pāli raíz + Sánscrito + reglas aspectuales sin conjugación). Ahora los 4 idiomas (Inglés, Español, Portugués y Chino Tradicional) cuentan con los 152 suttas completos offline.',
+        descEn: 'All remaining 55 Traditional Chinese suttas are now complete using our Pāli-anchored calibrated engine. English, Spanish, Portuguese, and Traditional Chinese all include the full 152-sutta Majjhima Nikāya 100% offline.',
+        descPt: 'Os últimos 55 suttas em Chinês Tradicional foram concluídos com nosso Tradutor Calibrado. Agora todos os 4 idiomas (Inglês, Espanhol, Português e Chinês Tradicional) trazem os 152 suttas completos offline.',
+        descZh: '已完成其餘 55 部繁體中文經典的巴利原典校準翻譯。英文、西班牙文、葡萄牙文與繁體中文四語均完整收錄全部 152 部中部經典並支援 100% 離線閱讀與同步畫線。',
+        actionLabelEs: 'Abrir Biblioteca (152/152)',
+        actionLabelEn: 'Open Library (152/152)',
+        actionLabelPt: 'Abrir Biblioteca (152/152)',
+        actionLabelZh: '開啟完整經典庫 (152/152)',
+        action: { type: 'view', view: 'library' }
+      },
+      {
+        icon: 'masters',
+        titleEs: 'Video 16:9 estable, Subtítulos EN (CC) y Mejorador de Voz (EQ + Nivelador + Boost 185 %) en clases MP3',
+        titleEn: 'Rock-Solid 16:9 Video, English Captions (CC) & Real-Time Voice Enhancer on MP3 Lectures',
+        titlePt: 'Vídeo 16:9 estável, Legendas EN (CC) e Melhorador de Voz (EQ + Nivelador + Boost 185%) nos MP3',
+        titleZh: '穩定 16:9 影音播放、英文字幕 (CC) 與菩提寺 MP3 即時人聲清晰增強',
+        descEs: 'Corregido el recuadro 16:9 de los videos de Ven. Bhikkhu Bodhi, activados subtítulos CC opcionales y sumado filtro de claridad vocal + compresor nivelador + volumen hasta 185 % para las 121 grabaciones MP3 de Bodhi Monastery.',
+        descEn: 'Fixed the 16:9 YouTube lecture container, added toggleable English captions (CC), and introduced a real-time Web Audio Voice Enhancer (vocal EQ + compressor + up to 185% boost) for the 121 Bodhi Monastery MP3 lectures.',
+        descPt: 'Corrigido o quadro 16:9 dos vídeos de Ven. Bhikkhu Bodhi, adicionadas legendas CC e incluído Melhorador de Voz em tempo real (EQ vocal + nivelador + boost até 185%) para os 121 áudios MP3 de Bodhi Monastery.',
+        descZh: '修復菩提比丘講經 16:9 影片顯示、新增可切換英文字幕 (CC)，並為 121 集菩提寺 MP3 音檔加入即時人聲清晰濾波與最高 185% 音量增強。'
+      },
+      {
+        icon: 'highlighter',
+        titleEs: 'Subrayados en la nube en los 4 idiomas (EN · ES · PT · 中文) y perfil único sin contraseña mejorado',
+        titleEn: 'Cloud Highlights in All 4 Languages (EN · ES · PT · 中文) & Improved Passwordless Profile',
+        titlePt: 'Destaques na nuvem nos 4 idiomas (EN · ES · PT · 中文) e perfil sem senha aprimorado',
+        titleZh: '四語畫線雲端同步（EN・ES・PT・繁體中文）與免密碼個人檔案最佳化',
+        descEs: 'Tus subrayados y notas en Portugués y Chino ahora también se guardan en Firebase junto a Inglés y Español, y cada instalación actualizada asegura su perfil personal único sin contraseña.',
+        descEn: 'Highlights and margin notes in Portuguese and Chinese now sync to Firebase alongside English and Spanish, with improved passwordless profile registration and visual polish.',
+        descPt: 'Seus destaques e notas em Português e Chinês agora também sincronizam na nuvem junto com Inglês e Espanhol, com cadastro sem senha aprimorado.',
+        descZh: '葡萄牙文與繁體中文的畫線與眉批現已與英文、西班牙文同步備份至 Firebase 雲端，並修正首次歡迎視窗排版。',
+        actionLabelEs: 'Abrir Mi Estudio',
+        actionLabelEn: 'Open My Study',
+        actionLabelPt: 'Abrir Meu Estudo',
+        actionLabelZh: '開啟我的研讀',
+        action: { type: 'view', view: 'study' }
+      }
+    ]
+  },
+  {
     version: '2.6.0-beta.7',
     date: '2026-12-26',
     headlineEs: 'Inicio Automático en el Idioma de tu Computadora + Pop-ups de Bienvenida y Novedades en 4 Idiomas',

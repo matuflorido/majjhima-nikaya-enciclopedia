@@ -62,6 +62,7 @@ import {
   subscribeAuth,
   signInGuest,
   updateUserDisplayName,
+  touchProfile,
   logoutUser,
   subscribeFavorites,
   saveFavoriteCloud,
@@ -492,18 +493,41 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  const getDeviceMeta = () => {
+    const rawPlat = String(navigator?.userAgentData?.platform || navigator?.platform || 'desktop');
+    const platform = /mac/i.test(rawPlat) ? 'darwin' : /win/i.test(rawPlat) ? 'win32' : rawPlat.slice(0, 32);
+    return {
+      appVersion: updaterInfo?.appVersion || '2.6.0-beta.7',
+      platform,
+      locale: lang
+    };
+  };
+
   // If user already chose a name on this computer, silently ensure their Firebase private UID session is active
   useEffect(() => {
     if (!authReady) return;
     if (userProfile?.name && !firebaseUser) {
-      signInGuest(userProfile.name).catch(() => {});
+      signInGuest(userProfile.name, getDeviceMeta()).catch(() => {});
     }
   }, [authReady, userProfile?.name, firebaseUser]);
 
-  // Show passwordless "What's your name?" modal once after Splash if no profile exists yet
+  // Keep lightweight app version, OS platform & language telemetry synced on user's own profile
+  useEffect(() => {
+    if (!firebaseUser?.uid || !updaterInfo?.appVersion) return;
+    const resolvedName = userProfile?.name || firebaseUser?.displayName || '';
+    if (!resolvedName && firebaseUser.isAnonymous) return;
+    touchProfile(firebaseUser, resolvedName, getDeviceMeta()).catch(() => {});
+  }, [firebaseUser?.uid, updaterInfo?.appVersion, lang, userProfile?.name]);
+
+  // Prompt EVERY updated or fresh install that lacks a named profile to pick a unique passwordless username
   useEffect(() => {
     if (showSplash || !authReady) return;
-    if (!userProfile?.name && !firebaseUser) {
+    const hasValidName = Boolean(
+      (userProfile?.name && userProfile.name.trim().length >= 2) ||
+      (firebaseUser?.displayName && firebaseUser.displayName.trim().length >= 2) ||
+      (firebaseUser && !firebaseUser.isAnonymous && firebaseUser.email)
+    );
+    if (!hasValidName) {
       setOnboardingOpen(true);
     }
   }, [showSplash, authReady, userProfile?.name, firebaseUser]);
@@ -555,7 +579,7 @@ export default function App() {
     try { localStorage.setItem('mn_user_profile_v1', JSON.stringify(nextProf)); } catch (_) {}
     setOnboardingOpen(false);
     try {
-      const u = await signInGuest(clean);
+      const u = await signInGuest(clean, getDeviceMeta());
       if (u?.uid) {
         const syncedProf = { name: clean, uid: u.uid, createdAt: nextProf.createdAt };
         setUserProfile(syncedProf);

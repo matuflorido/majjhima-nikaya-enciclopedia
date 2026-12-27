@@ -13,7 +13,7 @@ const ONBOARD_COPY = {
     minErr: 'Please enter at least 2 characters for your name.',
     busy: 'Preparing your space…',
     enter: 'Enter my personal book',
-    privacy: 'Private by design: only you see your notes, highlights, and bookmarks. You can optionally link an email later to sync across another computer.',
+    privacy: 'Your profile stays separate from other readers (no password required). During this Beta phase, app usage and study annotations may be reviewed by the project maintainer solely to improve the encyclopedia.',
     existingBtn: 'Already have an email account? Sign in',
     existingTitle: 'Sign in with existing email account',
     emailPlaceholder: 'you@email.com',
@@ -31,7 +31,7 @@ const ONBOARD_COPY = {
     minErr: 'Escribí al menos 2 letras para tu nombre o apodo.',
     busy: 'Preparando tu espacio…',
     enter: 'Entrar a mi libro personal',
-    privacy: '100% privado: solo vos ves tus notas, subrayados y marcadores. Más adelante, si querés, podés vincular un correo desde Mi Estudio para llevarlos a otra compu.',
+    privacy: 'Tu perfil queda separado de otros lectores (sin contraseña). Durante esta etapa Beta, el uso de la app y las anotaciones pueden ser revisados por el equipo del proyecto únicamente para mejorar la enciclopedia.',
     existingBtn: '¿Ya tenías cuenta con email? Iniciar sesión',
     existingTitle: 'Recuperar tu cuenta existente con email',
     emailPlaceholder: 'tu@correo.com',
@@ -49,7 +49,7 @@ const ONBOARD_COPY = {
     minErr: 'Digite pelo menos 2 caracteres para seu nome.',
     busy: 'Preparando seu espaço…',
     enter: 'Entrar no meu livro pessoal',
-    privacy: '100% privado: somente você vê suas notas, destaques e marcadores. Depois, se quiser, pode vincular um e-mail em Meu Estudo para sincronizar em outro computador.',
+    privacy: 'Seu perfil fica separado de outros leitores (sem senha). Durante esta fase Beta, o uso e as anotações podem ser revisados pelo mantenedor do projeto apenas para aprimorar a enciclopédia.',
     existingBtn: 'Já tem conta com e-mail? Entrar',
     existingTitle: 'Entrar com conta de e-mail existente',
     emailPlaceholder: 'voce@email.com',
@@ -67,7 +67,7 @@ const ONBOARD_COPY = {
     minErr: '請至少輸入 2 個字元。',
     busy: '正在準備您的空間…',
     enter: '進入我的個人經本',
-    privacy: '完全隱私：只有您能查看自己的筆記、畫線與書籤。日後若有需要，也可於「我的研讀」綁定電子郵件以跨電腦同步。',
+    privacy: '您的個人檔案與其他讀者獨立區隔（無須密碼）。在測試版期間，專案維護者可能會檢視使用狀況與研讀標記，僅用於改進本百科系統。',
     existingBtn: '已有電子郵件帳號？登入',
     existingTitle: '使用既有電子郵件帳號登入',
     emailPlaceholder: 'you@email.com',
@@ -178,7 +178,7 @@ export default function UserOnboardingModal({
               <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>
                 {ui.nameLabel}
               </label>
-              <div className="global-search-box" style={{ width: '100%', padding: '10px 13px' }}>
+              <div className="global-search-box" style={{ width: '100%', padding: '10px 13px', flex: '0 0 auto', height: 44 }}>
                 <User size={16} color="var(--accent)" />
                 <input
                   type="text"
